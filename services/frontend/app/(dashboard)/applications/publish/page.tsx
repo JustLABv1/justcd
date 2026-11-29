@@ -6,7 +6,7 @@ import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
 import {
-  TemplateCatalog,
+  TemplatePicker,
   TemplateGlyph,
   entryLabel,
   layoutSummary,
@@ -46,6 +46,7 @@ export default function PublishApplicationPage() {
   const { limits, error: limitsError } = usePublishingLimits()
   const wizard = useWizard(5, "publish")
   const [choice, setChoice] = useState<"profile" | "existing" | "manual" | null>(null)
+  const [picked, setPicked] = useState<ApplicationTemplate | null>(null)
   const [stepIssue, setStepIssue] = useState("")
   const [method, setMethod] = useState<"profile" | "existing" | "manual" | null>(null)
   const [template, setTemplate] = useState<ApplicationTemplate | null>(null)
@@ -279,31 +280,50 @@ export default function PublishApplicationPage() {
     )
   if (workspaceId && !draft.ready)
     return <PublishingDraftNotice draft={draft} />
-  if (!template)
+  if (!template) {
+    const choose = (next: ApplicationTemplate) => {
+      setMethod(null)
+      setChoice(null)
+      setStepIssue("")
+      wizard.setStep(1)
+      setTemplate(next)
+      setEntryPoint(next.entryPoint)
+      setBuildCommand("python build_html.py")
+      setOutputDir("dist")
+      setFile(null)
+      setServiceSelection(""); setDatabasePassword("")
+      setProfileId("")
+      setError(null)
+    }
     return (
-      <div className="space-y-5">
-        {(draft.restored || draft.error) && (
-          <PublishingDraftNotice draft={draft} />
-        )}
-        <TemplateCatalog
+      <div className="space-y-5 pb-5">
+        <header className="flex items-start gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Publish an application</h1>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">Bring your code as a ZIP or an existing GitLab repository. JustCD sets up the repository, build and deployment; your platform&apos;s credentials and approval rules stay in control.</p>
+          </div>
+          <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
+        </header>
+        {draft.error && <PublishingDraftNotice draft={draft} />}
+        <PanelWizard
+          step={1}
+          onStepChange={() => {}}
+          idPrefix="publish-template"
           aside={management}
-          onSelect={(next) => {
-            setMethod(null)
-            setChoice(null)
-            setStepIssue("")
-            wizard.setStep(1)
-            setTemplate(next)
-            setEntryPoint(next.entryPoint)
-            setBuildCommand("python build_html.py")
-            setOutputDir("dist")
-            setFile(null)
-            setServiceSelection(""); setDatabasePassword("")
-            setProfileId("")
-            setError(null)
-          }}
+          steps={[
+            { title: "Template", heading: "What kind of app is it?", description: "The template sets the runtime, the files your upload needs, and how it is built.", content: (
+              <TemplatePicker value={picked?.id} onValueChange={setPicked} profileCount={(id) => profiles.filter((item) => item.templateId === id).length} />
+            ) },
+            ...["Method", "Application", "Source", "Review"].map((title) => ({ title, content: null })),
+          ]}
+          footer={<>
+            <Button variant="ghost" nativeButton={false} render={<Link href={workspaceId ? `/applications?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications"} />}>Cancel</Button>
+            <Button type="button" disabled={!picked} onClick={() => { if (picked) choose(picked) }}>{picked ? `Continue with ${picked.name}` : "Choose a template"}</Button>
+          </>}
         />
       </div>
     )
+  }
   const owner = workspace?.role === "owner"
   const mode = choice ?? (choices.length ? "profile" : "existing")
   const options = profile?.services
@@ -342,7 +362,7 @@ export default function PublishApplicationPage() {
       </header>
   </>
   // Template and method are the first two steps of every publishing path; either can be changed from the rail.
-  const toCatalog = () => { setMethod(null); setChoice(null); setStepIssue(""); wizard.setStep(1); setTemplate(null) }
+  const toCatalog = () => { setMethod(null); setChoice(null); setStepIssue(""); wizard.setStep(1); setPicked(template); setTemplate(null) }
   const templateStep = { title: "Template", summary: template.name, onSelect: toCatalog }
   const toMethod = (current: "existing" | "manual") => () => { setMethod(null); setChoice(current); wizard.setStep(1) }
   if (method === "manual")

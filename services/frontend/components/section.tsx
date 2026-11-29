@@ -48,7 +48,7 @@ export function Section({ id, title, description, action, children, className, s
     data-section={divided ? "open" : "open-undivided"}
     className={cn("min-w-0 space-y-4", divided && "[[data-section=open]+&]:border-t [[data-section=open]+&]:pt-6", className)}
   >
-    {hasHeading && <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+    {hasHeading && <div className={cn("flex flex-wrap justify-between gap-x-6 gap-y-3", description ? "items-start" : "items-center")}>
       <div className="min-w-0 flex-1 basis-56 space-y-1">
         {title && <h2 id={headingId} className={heading === "large" ? "text-lg font-semibold tracking-tight" : "text-sm font-semibold"}>{title}</h2>}
         {description && <div className="text-sm leading-5 text-muted-foreground">{description}</div>}

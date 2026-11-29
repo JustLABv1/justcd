@@ -1,11 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { AiMagicIcon } from "@hugeicons/core-free-icons"
 import { api, errorMessage } from "@/lib/api"
 import { diffId } from "@/components/application/helpers"
 import { Badge } from "@/components/panelui/badge"
+import { AIButton, AIInsight } from "@/components/ai/ai-mark"
 import { Button } from "@/components/panelui/button"
 import type { ConflictGroup, ConflictGuidance } from "@/lib/types"
 
@@ -59,14 +58,11 @@ export function ConflictGuidancePanel({ applicationId, claimableKeys, selectedKe
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Suggested resolution</h3>
         {guidance.available && (
-          <Button type="button" size="sm" variant="outline" loading={busy} loadingText="Analyzing…" onClick={() => void explain()}>
-            <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.8} aria-hidden="true" className="text-primary" />
-            {guidance.source === "ai" ? "Re-analyze" : "Explain with AI"}
-          </Button>
+          <AIButton loading={busy} loadingText="Explaining…" onClick={() => void explain()}>{guidance.source === "ai" ? "Explain again" : "Explain"}</AIButton>
         )}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {guidance.summary && <p className="text-sm">{guidance.summary}</p>}
+      {guidance.summary && (guidance.source === "ai" ? <AIInsight model={guidance.model}>{guidance.summary}</AIInsight> : <p className="text-sm">{guidance.summary}</p>)}
       <ul className="space-y-2">
         {guidance.groups.map((group) => {
           const keys = eligibleKeys(group)
@@ -91,7 +87,7 @@ export function ConflictGuidancePanel({ applicationId, claimableKeys, selectedKe
           )
         })}
       </ul>
-      {guidance.source === "ai" && <p className="text-xs text-muted-foreground">Explained by {guidance.model}. Groups owned by another application or controller are never suggested for adoption.</p>}
+      {guidance.source === "ai" && <p className="text-xs text-muted-foreground">Groups owned by another application or controller are never suggested for adoption.</p>}
     </section>
   )
 }

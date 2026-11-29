@@ -169,6 +169,18 @@ key-value pairs is always wrong.
 - Actions for a whole surface go in its header slot. If they do not fit, collapse into a `Menu`.
 - On a tinted strip, an outline button needs a solid `bg-background`. Do not use a filled primary there.
 
+### AI
+
+All AI UI comes from `components/ai/ai-mark.tsx` and `components/ai-assistant.tsx`:
+
+- `AIMark` is the only AI glyph: a filled four-point star in `text-muted-foreground`. No other sparkle or wand icons.
+- `AIButton` is every action that runs the model: outline, small, the mark, a short verb ("Rank",
+  "Write summary", "Explain"). Do not add "with AI"; the mark says it.
+- `AIInsight` is AI-written prose inside a surface: the mark, the text, then model, age and staleness.
+  Never a tinted box.
+- Open questions go to `AIAssistant`, a right-side Sheet that keeps the conversation. Page headers use
+  the label "Ask AI"; a contextual one-click entry (for example "Explain failure") passes `autoRun`.
+
 ## 6. Where PanelUI has no component
 
 Keep these, and restyle only through tokens:

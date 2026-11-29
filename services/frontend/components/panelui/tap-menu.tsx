@@ -100,6 +100,20 @@ const tapMenuVariants = tv({
     heading: 'col-span-full px-1 pt-0.5 text-xs font-medium text-muted-foreground',
   },
   variants: {
+    /**
+     * JustCD addition. `round` is the floating plus. `button` is a labelled primary button that sits
+     * in a page header beside other buttons: same height, radius, fill and hover as `Button`.
+     */
+    appearance: {
+      round: {},
+      button: {
+        trigger: [
+          'h-9 w-auto gap-2 rounded-lg border-transparent bg-primary px-4 text-sm font-medium text-primary-foreground',
+          'inset-shadow-[0_1px_0_rgb(255_255_255/0.12)] hover:bg-primary/90',
+          'data-popup-open:border-transparent data-popup-open:bg-primary/90 data-popup-open:text-primary-foreground',
+        ],
+      },
+    },
     variant: {
       tiles: {
         popup: 'flex gap-2',
@@ -200,6 +214,8 @@ function PlusGlyph() {
 }
 
 export interface TapMenuTriggerProps extends Omit<BaseMenu.Trigger.Props, 'className' | 'ref'> {
+  /** `round` (default) is the floating plus; `button` a labelled primary button for a page header. */
+  appearance?: 'round' | 'button';
   /**
    * What the button shows. Default a plus that turns into a cross while the
    * menu is open. Give your own glyph `data-slot="tap-menu-glyph"` to have it
@@ -210,8 +226,8 @@ export interface TapMenuTriggerProps extends Omit<BaseMenu.Trigger.Props, 'class
 }
 
 /** The round button that opens and closes the cards. Give it an `aria-label`. */
-function TapMenuTrigger({ children, className, ...props }: TapMenuTriggerProps) {
-  const slots = tapMenuVariants();
+function TapMenuTrigger({ children, className, appearance = 'round', ...props }: TapMenuTriggerProps) {
+  const slots = tapMenuVariants({ appearance });
   const { trigger } = useContext(TapMenuContext);
   return (
     <BaseMenu.Trigger data-slot="tap-menu-trigger" className={slots.trigger({ className })} {...props} ref={trigger}>

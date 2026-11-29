@@ -2,12 +2,11 @@
 
 import { Suspense, useMemo, type ReactNode } from "react"
 import { useSyncHistory } from "@/hooks/use-sync-history"
-import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { ApplicationCollection } from "@/components/application-collection"
-import { Add01Icon, Layers01Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, GitBranchIcon, Layers01Icon, PackageIcon } from "@hugeicons/core-free-icons"
+import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Button } from "@/components/panelui/button"
 import { TapMenu } from "@/components/panelui/tap-menu"
 import { PageHeading } from "@/components/ui-kit"
 import {
@@ -46,19 +45,19 @@ function ApplicationsContent() {
           <div className="flex flex-wrap items-center gap-2">
             {viewMenu}
             <TapMenu variant="stack">
-              <TapMenu.Trigger className="w-auto" render={<Button type="button" />}>
-                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+              <TapMenu.Trigger appearance="button">
+                <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-slot="tap-menu-glyph" aria-hidden="true" />
                 New
               </TapMenu.Trigger>
               <TapMenu.Content side="bottom" align="end" className="max-w-[calc(100dvw-2rem)]">
-                <TapMenu.Item icon={<HugeiconsIcon icon={Add01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/applications/publish?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications/publish"} />}>
+                <TapMenu.Item icon={<HugeiconsIcon icon={PackageIcon} aria-hidden="true" />} description="Publish a ready-made profile" render={<Link href={workspaceId ? `/applications/publish?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications/publish"} />}>
                   From a template
                 </TapMenu.Item>
-                <TapMenu.Item icon={<HugeiconsIcon icon={Add01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/applications/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
-                  New application
+                <TapMenu.Item icon={<HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />} description="Manifests from a repository" render={<Link href={workspaceId ? `/applications/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
+                  From Git
                 </TapMenu.Item>
-                <TapMenu.Item icon={<HugeiconsIcon icon={Layers01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/application-groups/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
-                  New deployment group
+                <TapMenu.Item icon={<HugeiconsIcon icon={Layers01Icon} aria-hidden="true" />} description="One config, many targets" render={<Link href={workspaceId ? `/application-groups/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
+                  Deployment group
                 </TapMenu.Item>
               </TapMenu.Content>
             </TapMenu>

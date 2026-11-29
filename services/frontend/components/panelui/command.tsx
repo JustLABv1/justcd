@@ -130,7 +130,7 @@ const commandVariants = tv({
     viewport: 'fixed inset-0 z-50 flex items-start justify-center px-3 pt-[12vh]',
     popup: [
       '@container flex max-h-[min(34rem,78vh)] w-full flex-col overflow-hidden rounded-2xl border bg-popover shadow-2xl shadow-black/25 outline-none',
-      'data-[variant=spotlight]:rounded-[1.375rem]',
+      'data-[variant=spotlight]:rounded-2xl',
       'transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
       'data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0',
       // Opened from the keyboard: no animation at all.
@@ -140,7 +140,7 @@ const commandVariants = tv({
   variants: {
     variant: {
       spotlight: {
-        root: 'rounded-[1.375rem]',
+        root: 'rounded-2xl',
         // One sheet: no rule between the field and the list.
         inputRow: 'h-[4.25rem] border-b-0 px-6',
         inputIcon: 'size-6',
@@ -153,7 +153,7 @@ const commandVariants = tv({
         ],
         group: 'not-first:mt-1',
         groupLabel: 'px-3 pb-1 pt-2 text-[0.8125rem]',
-        item: 'h-[2.375rem] gap-3 rounded-[0.625rem] px-3 text-[0.9375rem]',
+        item: 'h-[2.375rem] gap-3 rounded-lg px-3 text-[0.9375rem]',
         itemIcon: 'size-[1.375rem] [&>*]:rounded-[0.4rem]',
         itemSubtitle: 'text-[0.9375rem]',
         itemEnd: 'text-[0.9375rem] @max-[30rem]:[&>[data-slot=command-keys]]:hidden',

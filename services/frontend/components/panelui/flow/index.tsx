@@ -127,7 +127,7 @@ const flowVariants = tv({
     overlay: 'pointer-events-none absolute inset-0 *:pointer-events-auto',
     node: 'absolute left-0 top-0 z-10 cursor-grab rounded-2xl border bg-card text-card-foreground shadow-sm outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing',
     group:
-      'absolute left-0 top-0 cursor-grab rounded-3xl border border-dashed bg-muted/40 p-3 pt-8 outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing',
+      'absolute left-0 top-0 cursor-grab rounded-2xl border border-dashed bg-muted/40 p-3 pt-8 outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing',
     groupLabel: 'absolute start-4 top-2.5 text-xs font-medium uppercase tracking-wider text-muted-foreground',
     // What goes inside a node. The padding is on the parts, so a header can
     // draw its rule from edge to edge.

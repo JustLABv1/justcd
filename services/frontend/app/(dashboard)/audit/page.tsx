@@ -338,7 +338,7 @@ function AuditPageContent() {
           ) : events.length ? (
             <Table framed maxHeight="65vh" aria-label="Audit events">
               <AuditColumnHeader />
-              <Table.Body>{events.map((event) => <AuditRow key={event.id} event={event} showWorkspace={!workspace} onSelect={setSelected} />)}</Table.Body>
+              <Table.Body>{events.map((event) => <AuditRow key={event.id} event={event} onSelect={setSelected} />)}</Table.Body>
             </Table>
           ) : (
             <EmptyState

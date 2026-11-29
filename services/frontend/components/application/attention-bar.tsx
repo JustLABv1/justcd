@@ -9,7 +9,8 @@ import { ActionMenu } from "@/components/action-menu"
 import { ErrorDetailsButton, ErrorDetailsDialog } from "@/components/error-details"
 import { Frame } from "@/components/panelui/frame"
 import { Button } from "@/components/panelui/button"
-import { Disclosure } from "@/components/ui/collapsible"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, Disclosure } from "@/components/ui/collapsible"
+import { Badge } from "@/components/panelui/badge"
 import { Input } from "@/components/panelui/input"
 import { FormField } from "@/components/ui-kit"
 import { resourceLabel } from "@/components/application/helpers"
@@ -63,8 +64,9 @@ function RuntimeRow({ application, onViewResources, onOpenHealth }: { applicatio
  * check failures, load errors, ownership conflicts, namespace mismatch, deletion in progress and paused auto-sync.
  * Each row is a short summary with at most one primary action.
  */
-export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity }: {
+export function AttentionBar({ compact, runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity }: {
   /** The live runtime is degraded or missing. The header badge alone is too easy to miss. */
+  compact?: boolean
   runtimeProblem?: boolean
   onViewResources: () => void
   onOpenHealth: () => void
@@ -104,9 +106,26 @@ export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHe
   if (!runtimeProblem && !operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync) return null
   const resumeBlocked = busy || hasPendingOperation
   const worst = runtimeProblem || operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 ? "text-warning" : "text-info"
-  return <Frame aria-label="Needs attention" className="mb-5">
-    <Frame.Header><Frame.Title as="h2" className="flex items-center gap-2"><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} aria-hidden="true" className={`size-4 ${worst}`} />Needs attention</Frame.Title></Frame.Header>
-    <Frame.Panel>
+  const tone = worst === "text-destructive" ? "destructive" : worst === "text-warning" ? "warning" : "info"
+  // One short name per problem, for the collapsed header on the other tabs.
+  const labels = [
+    ...issues.map((issue) => issue.summary),
+    ...(runtimeProblem ? ["Runtime degraded"] : []),
+    ...(stalled || failedSync ? [application.retryTerminalReason ? "Auto-sync stopped" : "Last sync failed"] : []),
+    ...(operation && !failedSync ? ["Sync failed"] : []),
+    ...(plansError != null ? ["Plans could not be loaded"] : []),
+    ...(conflictCount > 0 ? ["Ownership conflicts"] : []),
+    ...(mismatch ? ["Namespace mismatch"] : []),
+    ...(application.decommissioning ? ["Deletion in progress"] : []),
+    ...(paused ? ["Auto-sync paused"] : []),
+  ]
+  const heading = <span className="flex min-w-0 items-center gap-2">
+    <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} aria-hidden="true" className={`size-4 shrink-0 ${worst}`} />
+    <span className="shrink-0">Needs attention</span>
+    {compact && <Badge variant={tone} size="sm">{labels.length}</Badge>}
+    {compact && <span className="min-w-0 truncate font-normal text-muted-foreground">{labels.slice(0, 2).join(" · ")}{labels.length > 2 ? ` · +${labels.length - 2} more` : ""}</span>}
+  </span>
+  const rows = <Frame.Panel>
       {issues.length === 1 && <StatusIssueRow application={application} issue={issues[0]} canApprove={canApprove} onConfigureExclusion={onConfigureExclusion} extraActions={aiAction} />}
       {issues.length > 1 && <IssueGroup application={application} issues={issues} canApprove={canApprove} onConfigureExclusion={onConfigureExclusion} aiAction={aiAction} />}
       {runtimeProblem && <RuntimeRow application={application} onViewResources={onViewResources} onOpenHealth={onOpenHealth} />}
@@ -140,5 +159,15 @@ export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHe
       </AttentionRow>}
       {operation}
     </Frame.Panel>
+  if (!compact) return <Frame aria-label="Needs attention" className="mb-5">
+    <Frame.Header><Frame.Title as="h2">{heading}</Frame.Title></Frame.Header>
+    {rows}
   </Frame>
+  // Off the overview the digest folds to its header: still a bounded, readable block, one click from the rows.
+  return <Collapsible className="mb-5">
+    <Frame aria-label="Needs attention">
+      <CollapsibleTrigger className="w-full justify-between gap-3 rounded-none px-4 py-3 transition-colors hover:bg-foreground/[0.03] focus-visible:ring-inset">{heading}</CollapsibleTrigger>
+      <CollapsibleContent>{rows}</CollapsibleContent>
+    </Frame>
+  </Collapsible>
 }

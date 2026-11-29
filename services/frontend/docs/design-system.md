@@ -23,7 +23,7 @@ sits on; a surface is never darker than its parent.
 
 | Token | Utility | Used for |
 | --- | --- | --- |
-| `--shell` | `bg-shell` | Behind the sidebar and the canvas. The sidebar sits directly on it. |
+| `--shell` | `bg-shell` | Behind the sidebar and the canvas. The desktop navigation floats above the canvas. |
 | `--background` | `bg-background` | The content canvas |
 | `--tray` | `bg-tray` | A container that holds Cards: Frame trays, `CollapsibleGroup` |
 | `--card` | `bg-card` | Cards, Frame panels, tables in a surface |
@@ -39,9 +39,9 @@ sits on; a surface is never darker than its parent.
 
 ### Shell
 
-The sidebar is the PanelUI `NavRail` used as it ships: a floating, rounded panel inset 8px from the
-window, filled one step above the canvas. The content sits directly on the canvas (`bg-background`);
-there is no second container. There is no top bar: a top-level page starts with its `PageHeading`,
+The desktop PanelUI NavRail floats above the neutral canvas with rounded corners and an 8px inset. Forms use a task-specific width. The new application wizard pairs a
+200px step rail with a form up to 680px wide and collapses its rail on phones.
+A top-level page starts with its PageHeading,
 and nested pages show a breadcrumb above it. Search lives in the sidebar (⌘K) only. The current
 navigation item is marked by its tint alone.
 
@@ -169,6 +169,20 @@ key-value pairs is always wrong.
 - Actions for a whole surface go in its header slot. If they do not fit, collapse into a `Menu`.
 - On a tinted strip, an outline button needs a solid `bg-background`. Do not use a filled primary there.
 
+### AI
+
+All AI UI comes from `components/ai/ai-mark.tsx` and `components/ai-assistant.tsx`:
+
+- `AIMark` is the only AI glyph: a filled four-point star in the AI gradient (`--ai-from` to `--ai-to`,
+  violet to blue). The gradient belongs to the mark alone: never colour AI text, buttons or surfaces
+  with it. No other sparkle or wand icons.
+- `AIButton` is every action that runs the model: outline, small, the mark, a short verb ("Rank",
+  "Write summary", "Explain"). Do not add "with AI"; the mark says it.
+- `AIInsight` is AI-written prose inside a surface: the mark, the text, then model, age and staleness.
+  Never a tinted box.
+- Open questions go to `AIAssistant`, a right-side Sheet that keeps the conversation. Page headers use
+  the label "Ask AI"; a contextual one-click entry (for example "Explain failure") passes `autoRun`.
+
 ## 6. Where PanelUI has no component
 
 Keep these, and restyle only through tokens:
@@ -198,8 +212,14 @@ Filters; Cards or a Table; Pagination; empty state with no container.
 **Detail** (Application): `PageHeading` with status; attention digest if needed; `Tabs`; each tab is
 sections on the canvas.
 
-**Dashboard** (Home): a Kpi row; attention digest; further digests (waiting for review, recent
-syncs) as Frames in the side column; one chart.
+**Dashboard** (Home): one `Kpi.Group` strip (applications, approvals, failed syncs, connections;
+no figure the attention digest already counts); attention digest (2/3) beside further digests
+(waiting for review, recent syncs) as Frames in the side column (1/3); Delivery as one `Section surface`
+holding a `Kpi.Group`; then the chart and the AI digest side by side. A zero or empty figure is muted.
+
+**Radius**: `--radius` is 6px. Controls use `rounded-lg` (6px) or smaller, surfaces (Card, Frame, Kpi,
+groups, dialogs) `rounded-2xl` (10px). Do not hard-code pixel radii; a surface inset in a padded shell
+takes the shell's radius less its padding.
 
 **Settings** (Instance, Workspace, Connections, Application settings): `SettingsLayout`; sections
 with the heading on the canvas; rows in one Card; records as a stack of Cards;
@@ -209,8 +229,11 @@ with the heading on the canvas; rows in one Card; records as a stack of Cards;
 on the canvas, inspector for detail. Fullscreen targets the Workbench only. On phones, resource navigation opens in a Dialog;
 do not force a desktop sidebar to remain beside the canvas.
 
-**Wizard** (New application, Publish): `Steps`; each step is a `Section surface` (one Card: title and
-description in its header, `Field`s in its content), so the step is a visible block. Selectable option
+**Wizard** (New application, Publish): `Steps` in a rail beside one Card per step (`PanelWizard`).
+The Card header holds "Step n of m", title and description; errors for the step sit at the top of its
+content; Back (Cancel on step 1) and Continue sit in its panel footer. A finished step shows what was
+chosen under its name in the rail. A choice between two to four modes (renderer, sync policy) is
+`ChoiceCards`, not a Select. Review groups the values by step, each group with an Edit back to it. Selectable option
 cards inside it (package sources, optional services) are allowed;
 Back and Next at the bottom. Use `WizardSteps` for application/group flows so labels retain readable
 widths on phones and the current step scrolls into view within the step rail.

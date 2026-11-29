@@ -102,11 +102,11 @@ const frameVariants = tv({
       'flex flex-col divide-y overflow-hidden bg-card text-card-foreground',
       // A band holds one figure, not a list of rows, so nothing in it is ruled off.
       'group-data-[variant=band]/frame:divide-y-0',
-      'group-data-[variant=default]/frame:rounded-t-2xl group-data-[variant=default]/frame:border-t',
-      'group-data-[variant=plain]/frame:rounded-3xl group-data-[variant=plain]/frame:border group-data-[variant=plain]/frame:shadow-xs',
-      'group-data-[variant=inset]/frame:rounded-[30px] group-data-[variant=inset]/frame:bg-popover group-data-[variant=inset]/frame:text-popover-foreground group-data-[variant=inset]/frame:shadow-xs',
-      // 18px is the band's 24 less its 6px of padding: one corner, two curves.
-      'group-data-[variant=band]/frame:rounded-[1.125rem] group-data-[variant=band]/frame:border group-data-[variant=band]/frame:shadow-xs',
+      'group-data-[variant=default]/frame:border-t',
+      'group-data-[variant=plain]/frame:rounded-2xl group-data-[variant=plain]/frame:border group-data-[variant=plain]/frame:shadow-xs',
+      'group-data-[variant=inset]/frame:rounded-sm group-data-[variant=inset]/frame:bg-popover group-data-[variant=inset]/frame:text-popover-foreground group-data-[variant=inset]/frame:shadow-xs',
+      // The band's radius less its 6px of padding: one corner, two curves.
+      'group-data-[variant=band]/frame:rounded-sm group-data-[variant=band]/frame:border group-data-[variant=band]/frame:shadow-xs',
     ],
     row: 'flex w-full items-center gap-3 px-4 py-3 text-start',
     rowPressable: [
@@ -132,18 +132,18 @@ const frameVariants = tv({
     variant: {
       default: {
         // `overflow-hidden` is what gives the panel the shell's bottom corners.
-        root: 'overflow-hidden rounded-3xl border bg-tray dark:border-foreground/10',
+        root: 'overflow-hidden rounded-2xl border bg-tray dark:border-foreground/10',
       },
       plain: {},
       band: {
-        root: 'rounded-3xl bg-tray p-1.5',
+        root: 'rounded-2xl bg-tray p-1.5',
       },
       inset: {
         // The band is the popover surface with black mixed in, so it is the
         // darker of the two in either theme, which a step on a grey scale
         // cannot promise: those run darker one way and lighter the other.
         root: [
-          'rounded-[38px] p-2 ring-1 ring-foreground/[0.06]',
+          'rounded-2xl p-2 ring-1 ring-foreground/[0.06]',
           'bg-[color-mix(in_oklab,var(--popover),black_5%)] dark:bg-[color-mix(in_oklab,var(--popover),black_14%)]',
         ],
       },

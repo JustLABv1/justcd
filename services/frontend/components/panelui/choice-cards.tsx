@@ -46,7 +46,7 @@ const choiceCardsVariants = tv({
   slots: {
     root: 'grid w-full grid-cols-(--choice-columns) gap-2 data-disabled:opacity-50',
     item: [
-      'group/choice relative flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-[18px] p-1.5 text-start outline-none select-none',
+      'group/choice relative flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl p-1.5 text-start outline-none select-none',
       'bg-muted/60 transition-[background-color,box-shadow] duration-200 hover:bg-muted',
       // The ring stands clear of the card, so it never sits on the picture. It
       // is an outline, whose gap is see-through on whatever surface holds it.

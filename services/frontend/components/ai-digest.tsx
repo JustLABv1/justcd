@@ -2,11 +2,8 @@
 
 import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { AiMagicIcon } from "@hugeicons/core-free-icons"
 import { api, errorMessage } from "@/lib/api"
-import { ago } from "@/lib/relative-time"
-import { Button } from "@/components/panelui/button"
+import { AIButton, AIInsight } from "@/components/ai/ai-mark"
 import { Card } from "@/components/panelui/card"
 import { Tabs } from "@/components/panelui/tabs"
 import type { Digest } from "@/lib/types"
@@ -63,10 +60,7 @@ export function WorkspaceDigest({ workspaceId }: { workspaceId: string }) {
               </Tabs.List>
             </Tabs>
             {digest?.available && (
-              <Button type="button" size="sm" variant="outline" loading={busy} onClick={() => void generate()}>
-                <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.8} aria-hidden="true" className="text-primary" />
-                {busy ? "Writing…" : digest.source === "ai" ? "Refresh" : "Write with AI"}
-              </Button>
+              <AIButton loading={busy} loadingText="Writing…" onClick={() => void generate()}>{digest.source === "ai" ? "Rewrite" : "Write summary"}</AIButton>
             )}
           </div>
         </Card.Action>
@@ -77,16 +71,13 @@ export function WorkspaceDigest({ workspaceId }: { workspaceId: string }) {
         {!digest && !error && <p role="status" className="text-sm text-muted-foreground">Loading digest…</p>}
         {stats && (
           <>
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {stats.operations > 0 && <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {([["Deployments", stats.operations], ["Succeeded", stats.succeeded], ["Failed", stats.failed], ["Rollbacks", stats.rollbacks]] as const).map(([label, value]) => (
                 <div key={label} className="space-y-1"><dt className="text-xs text-muted-foreground">{label}</dt><dd className={`text-xl font-semibold tabular-nums ${label === "Failed" && value > 0 ? "text-destructive" : ""}`}>{value}</dd></div>
               ))}
-            </dl>
+            </dl>}
             {digest.source === "ai" && digest.summary ? (
-              <p className="flex items-start gap-2 text-sm">
-                <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-                <span>{digest.summary}</span>
-              </p>
+              <AIInsight model={digest.model} generatedAt={digest.generatedAt} stale={digest.stale} staleText="counts are live; rewrite to update the text">{digest.summary}</AIInsight>
             ) : stats.operations === 0 && stats.waiting.length === 0 && stats.attention.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nothing happened in this period.</p>
             ) : null}
@@ -99,7 +90,7 @@ export function WorkspaceDigest({ workspaceId }: { workspaceId: string }) {
                       {item.applicationId
                         ? <Link href={`/applications/${item.applicationId}${section === "waiting" ? "?tab=changes" : section === "failed" ? "?tab=activity" : ""}`} className="font-medium underline-offset-4 hover:underline">{item.title}</Link>
                         : <span className="font-medium">{item.title}</span>}
-                      <span className="block text-muted-foreground">{item.detail}</span>
+                      {section !== "attention" && <span className="block text-muted-foreground">{item.detail}</span>}
                     </li>
                   ))}
                 </ul>
@@ -115,9 +106,7 @@ export function WorkspaceDigest({ workspaceId }: { workspaceId: string }) {
                 </ul>
               </div>
             )}
-            {digest.source === "ai" && digest.generatedAt && (
-              <p className="text-xs text-muted-foreground">Written by {digest.model} {ago(digest.generatedAt)}{digest.stale ? " · counts above are live; refresh to update the text" : ""}.</p>
-            )}
+
           </>
         )}
       </div>

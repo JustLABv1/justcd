@@ -64,7 +64,7 @@ const EASE = 'ease-[cubic-bezier(0.32,0.72,0,1)]';
 const workbenchVariants = tv({
   slots: {
     root: [
-      'group/workbench relative grid w-full min-w-0 overflow-hidden rounded-[26px] bg-muted/60 p-2 text-foreground',
+      'group/workbench relative grid w-full min-w-0 overflow-hidden rounded-2xl bg-muted/60 p-2 text-foreground',
       'ring-1 ring-foreground/[0.06] dark:bg-muted/40 dark:ring-foreground/10',
       '[grid-template-areas:"header_header_header""sidebar_canvas_inspector""timeline_timeline_timeline"]',
       'grid-cols-[var(--wb-sidebar)_minmax(0,1fr)_var(--wb-inspector)] grid-rows-[auto_minmax(0,1fr)_var(--wb-timeline)]',
@@ -79,7 +79,7 @@ const workbenchVariants = tv({
       'group-data-focus/workbench:-translate-x-4 group-data-focus/workbench:opacity-0',
     ],
     canvas: [
-      'relative isolate flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-[20px] px-6 pt-[4.5rem] pb-6 [grid-area:canvas] [container-type:size]',
+      'relative isolate flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-sm px-6 pt-[4.5rem] pb-6 [grid-area:canvas] [container-type:size]',
       // The top padding is the floating bar's room, so the work is centred in what is left.
       'bg-background ring-1 ring-foreground/[0.05] dark:bg-background/70',
       'bg-[radial-gradient(color-mix(in_oklab,var(--foreground)_13%,transparent)_1px,transparent_1.5px)] bg-size-[20px_20px] bg-center',

@@ -77,7 +77,7 @@ const alertVariants = tv({
      * The tray. The card fills it, so its one hairline, drawn in the tone,
      * is the alert's only edge.
      */
-    tray: 'flex flex-col overflow-hidden rounded-[20px] border',
+    tray: 'flex flex-col overflow-hidden rounded-xl border',
     /*
      * The parts are laid out by column, not by wrapper: the icon spans the
      * rows at the start, the words run down the middle, and the close button
@@ -87,7 +87,7 @@ const alertVariants = tv({
     body: [
       'grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-start text-sm',
       // 19px is the tray's 20 less its hairline: one corner, two curves.
-      'group-data-[variant=default]/alert:rounded-[19px] group-data-[variant=default]/alert:bg-card group-data-[variant=default]/alert:px-3.5 group-data-[variant=default]/alert:py-3 group-data-[variant=default]/alert:text-card-foreground group-data-[variant=default]/alert:shadow-xs',
+      'group-data-[variant=default]/alert:rounded-[calc(var(--radius-xl)-1px)] group-data-[variant=default]/alert:bg-card group-data-[variant=default]/alert:px-3.5 group-data-[variant=default]/alert:py-3 group-data-[variant=default]/alert:text-card-foreground group-data-[variant=default]/alert:shadow-xs',
       'group-data-[variant=plain]/alert:rounded-2xl group-data-[variant=plain]/alert:border group-data-[variant=plain]/alert:px-3.5 group-data-[variant=plain]/alert:py-3',
       // One line: the parts sit in a row and wrap under each other when narrow.
       'group-data-[variant=banner]/alert:flex group-data-[variant=banner]/alert:flex-wrap group-data-[variant=banner]/alert:items-center group-data-[variant=banner]/alert:gap-x-3 group-data-[variant=banner]/alert:gap-y-1 group-data-[variant=banner]/alert:border-b group-data-[variant=banner]/alert:px-4 group-data-[variant=banner]/alert:py-2.5',

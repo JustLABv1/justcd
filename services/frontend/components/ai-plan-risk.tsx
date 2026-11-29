@@ -1,12 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { AiMagicIcon } from "@hugeicons/core-free-icons"
 import { api, errorMessage } from "@/lib/api"
-import { ago } from "@/lib/relative-time"
 import { Badge } from "@/components/panelui/badge"
-import { Button } from "@/components/panelui/button"
+import { AIButton, AIInsight } from "@/components/ai/ai-mark"
 import { Disclosure } from "@/components/ui/collapsible"
 import type { PlanReview } from "@/lib/types"
 
@@ -62,21 +59,14 @@ export function PlanRiskCard({ workspaceId, planId, digest }: { workspaceId: str
         <Badge size="sm"  variant={levelVariant[review.level]}>{levelText[review.level]}</Badge>
         <span className="text-xs text-muted-foreground">{[counts.create && `${counts.create} create`, counts.update && `${counts.update} update`, counts.delete && `${counts.delete} delete`].filter(Boolean).join(" · ")}</span>
         {review.available && (
-          <Button type="button" size="sm" variant="outline" className="ml-auto" loading={busy} loadingText={`Briefing… ${elapsed}s`} onClick={() => void generate()}>
-            <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.8} aria-hidden="true" className="text-primary" />
-            {review.source === "ai" ? "Refresh briefing" : "Brief with AI"}
-          </Button>
+          <AIButton className="ml-auto" loading={busy} loadingText={`Writing… ${elapsed}s`} onClick={() => void generate()}>{review.source === "ai" ? "Rewrite briefing" : "Write briefing"}</AIButton>
         )}
       </div>
       <div className="space-y-4 px-4 py-3">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {review.source === "ai" && review.summary && (
-          <p className="flex items-start gap-2 text-sm">
-            <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-            <span>{review.summary}</span>
-          </p>
+          <AIInsight model={review.model} generatedAt={review.generatedAt} stale={outdated} staleText="the plan changed after this was written; rewrite it before relying on it">{review.summary}</AIInsight>
         )}
-        {outdated && <p className="text-xs text-warning-foreground dark:text-warning">This plan changed after the briefing was written. Refresh it before relying on it.</p>}
         {review.risks.length === 0
           ? <p className="text-sm text-muted-foreground">No elevated-risk changes detected by the review rules.</p>
           : <ul aria-label="Review points" className="space-y-2">
@@ -107,9 +97,7 @@ export function PlanRiskCard({ workspaceId, planId, digest }: { workspaceId: str
             <ul className="space-y-1 font-mono text-xs break-all text-muted-foreground">{review.images.map((image) => <li key={image}>{image}</li>)}</ul>
           </Disclosure>
         )}
-        {review.source === "ai" && review.generatedAt && (
-          <p className="text-xs text-muted-foreground">Briefing by {review.model} {ago(review.generatedAt)}. {review.limitations[0]}</p>
-        )}
+        {review.source === "ai" && review.limitations[0] && <p className="text-xs text-muted-foreground">{review.limitations[0]}</p>}
       </div>
     </section>
   )

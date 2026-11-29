@@ -297,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onCollapsedChange={setSidebarCollapsed}
             expandedWidth={256}
             collapsedWidth={72}
-            className="fixed bottom-2 left-2 top-2 z-20 hidden h-auto bg-muted dark:bg-muted/50 lg:flex not-data-collapsed:overflow-y-auto"
+            className="fixed bottom-2 left-2 top-2 z-20 hidden h-auto rounded-2xl bg-card shadow-sm dark:bg-card lg:flex not-data-collapsed:overflow-y-auto"
           >
             <NavRail.Header className="pb-3 pt-1">
               <NavRail.Brand href="/" label="JustCD home" icon={<LogoMark className="h-5 w-auto text-current" />}>JustCD</NavRail.Brand>
@@ -323,7 +323,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={user.isAdmin} canCreateWorkspace={canCreateWorkspace} workspaces={workspaces} workspaceId={selectedWorkspaceId} onSelectWorkspace={selectWorkspace} onToggleSidebar={toggleSidebar} onboardingIncomplete={onboardingIncomplete} />
 
       <div className={`${collapsed ? "lg:pl-[88px]" : "lg:pl-[272px]"} transition-[padding] duration-200 motion-reduce:transition-none`}>
-      <div className="lg:min-h-svh">
+      <div className="min-h-svh bg-background">
         {/* Small screens: one bar. Everything else lives in the menu sheet, so pages start at the top. */}
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:px-6 lg:hidden">
           <Button variant="ghost" size="icon" className="relative" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>

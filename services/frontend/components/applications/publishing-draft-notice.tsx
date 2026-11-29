@@ -3,10 +3,13 @@
 import type { ReactNode } from "react"
 import { Button } from "@/components/panelui/button"
 import { Alert } from "@/components/panelui/alert"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { Tick02Icon } from "@hugeicons/core-free-icons"
 export function PublishingDraftNotice({
   draft,
   needsArchive = true,
   inline = false,
+  compact = false,
   note,
   children,
 }: {
@@ -20,6 +23,8 @@ export function PublishingDraftNotice({
   needsArchive?: boolean
   /** Render as a plain row for use inside another card, such as a form footer. */
   inline?: boolean
+  /** A quiet status under the wizard's step rail. Errors still show as an alert. */
+  compact?: boolean
   /** An extra line under the draft text, such as what publishing will do. */
   note?: ReactNode
   /** Actions placed after the discard button, such as the form's submit button. */
@@ -52,6 +57,23 @@ export function PublishingDraftNotice({
       Reload
     </Button>
   ) : null
+  if (compact && !draft.error) {
+    // Nothing to say until something is saved; afterwards a status line, not a banner.
+    if (!draft.ready || (!draft.savedAt && !draft.restored)) return null
+    return (
+      <div role="status" className="space-y-1 text-xs leading-5 text-muted-foreground">
+        <p className="flex items-center gap-1.5 font-medium text-foreground/80">
+          <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden="true" className="size-3.5" />
+          {draft.restored ? "Draft restored" : "Draft saved"}
+        </p>
+        <p>
+          Kept in this browser for 30 days. {needsArchive ? "ZIP files and credentials are" : "Credentials are"} not saved
+          {draft.restored ? (needsArchive ? ", so reselect the ZIP and re-enter them." : ", so re-enter them.") : "."}
+        </p>
+        <Button type="button" variant="ghost" size="sm" className="-ms-2 h-7 px-2 text-xs" onClick={() => { if (draft.clear()) window.location.reload() }}>Discard draft</Button>
+      </div>
+    )
+  }
   // On its own the notice is a message, not a card: an alert, so nothing on the page looks like something to open.
   if (!inline) {
     return (

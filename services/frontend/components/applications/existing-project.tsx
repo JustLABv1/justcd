@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
@@ -17,11 +17,11 @@ import type { ApprovedPublishingProfile } from "@/lib/publishing"
 import type { ApplicationTemplate } from "./template-catalog"
 import {
   PublishingCard,
-  PublishingSection,
   PublishingField,
   PublishingCheckbox,
 } from "./publishing-fields"
 import { Button } from "@/components/panelui/button"
+import { PanelWizard } from "@/components/applications/panel-wizard"
 import { Input } from "@/components/panelui/input"
 import { FormSelect } from "@/components/form-select"
 import { Disclosure } from "@/components/ui/collapsible"
@@ -54,6 +54,8 @@ export function ExistingProject({
   profiles,
   onBack,
   onPublished,
+  embedded = false,
+  prefix = [],
 }: {
   workspaceId: string
   owner: boolean
@@ -61,6 +63,10 @@ export function ExistingProject({
   profiles: ApprovedPublishingProfile[]
   onBack: () => void
   onPublished: () => void
+  /** Inside the publish wizard: the page owns the header, and "Method" leads the step rail. */
+  embedded?: boolean
+  /** Finished steps owned by the publish page (template, method) that lead the rail. */
+  prefix?: { title: string; summary?: ReactNode; onSelect: () => void }[]
 }) {
   const [sources, setSources] = useState<GitSource[]>([])
   const [sourceId, setSourceId] = useState("")
@@ -93,6 +99,7 @@ export function ExistingProject({
   const [manifestPath, setManifestPath] = useState("deploy")
   const [inspection, setInspection] = useState<Inspection | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [view, setView] = useState(1)
   const [result, setResult] = useState<Result | null>(null)
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -256,6 +263,7 @@ export function ExistingProject({
             body: JSON.stringify(metadata()),
           })
         )
+        setView(2)
       } else if (action === "plan") {
         setPlan(
           await api<Plan>("/api/v1/publishing/repository/plan", {
@@ -263,6 +271,7 @@ export function ExistingProject({
             body: JSON.stringify(metadata()),
           })
         )
+        setView(3)
       } else {
         setResult(
           await toast.promise(
@@ -348,41 +357,33 @@ export function ExistingProject({
         </PublishingCard>
       </div>
     )
+  const reachable = plan ? 3 : inspection ? 2 : 1
+  const step = Math.min(view, reachable)
+  const canInspect = Boolean(sourceId && name && (manual ? gitlabToken : profiles.length))
   return (
     <form
-      className="space-y-4 pb-5"
+      className="space-y-5 pb-5"
       onSubmit={(e) => {
         e.preventDefault()
-        void run(inspection ? "plan" : "inspect")
+        void run(step === 1 ? "inspect" : step === 2 ? "plan" : "publish")
       }}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        onClick={onBack}
-        className="-ml-3 gap-2 text-muted-foreground"
-      >
-        <HugeiconsIcon icon={ArrowLeft01Icon} />
-        Publishing options
-      </Button>
-      <header>
-        <h1 className="text-xl font-medium">
-          Use an existing {template.name} project
-        </h1>
-        <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Inspect your GitLab repository, reuse what is there, and review
-          missing files before creating a merge request.
-        </p>
-      </header>
-      <PublishingDraftNotice draft={draft} needsArchive={false} />
-      {error != null && <ErrorNotice error={error} />}
-      <fieldset
-        disabled={busy || !draft.ready}
-        className="space-y-4 disabled:opacity-70"
-        onChange={() => setPlan(null)}
-      >
-        <PublishingSection title="Repository" description="Choose the Git repository to inspect and how it should be published.">
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {!embedded && <>
+        <Button type="button" variant="ghost" onClick={onBack} className="-ml-3 gap-2 text-muted-foreground">
+          <HugeiconsIcon icon={ArrowLeft01Icon} />
+          Publishing options
+        </Button>
+        <header>
+          <h1 className="text-2xl font-semibold tracking-tight">Use an existing {template.name} project</h1>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            Inspect your GitLab repository, reuse what is there, and review the missing files before JustCD opens a merge request.
+          </p>
+        </header>
+      </>}
+      <fieldset disabled={busy || !draft.ready} className="min-w-0" onChange={() => setPlan(null)}>
+        <PanelWizard step={step} onStepChange={setView} idPrefix="existing" aside={<PublishingDraftNotice draft={draft} needsArchive={false} compact />} prefix={prefix} notice={error != null ? <ErrorNotice error={error} /> : null} steps={[
+          { title: "Repository", heading: "Which repository?", description: "Choose the Git repository to inspect and how it should be published.", summary: sources.find((source) => source.id === sourceId)?.name, content: <div className="space-y-5">
+        <div className="grid gap-4 md:grid-cols-2">
           <PublishingField
             label="Git source"
             htmlFor="existing-source"
@@ -476,111 +477,34 @@ export function ExistingProject({
               "password"
             )}
         </div>
-        </PublishingSection>
-        {!owner && !profiles.length && (
-          <PublishingCard>
-            <p className="text-sm text-muted-foreground">
-              Ask your workspace administrator to configure a publishing profile
-              for this template, or connect existing deployment manifests on
-              your behalf.
-            </p>
-          </PublishingCard>
-        )}
-        {!sources.length && (
-          <PublishingCard>
-            <p className="text-sm text-muted-foreground">
-              Connect your existing GitLab repository first. No repository will
-              be created by this workflow.
-            </p>
-          </PublishingCard>
-        )}
-        {owner && (
-          <PublishingCard contentClassName="space-y-3">
-            <h2 className="text-sm font-medium">
-              Already have deployment manifests?
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Connect them directly using the existing application wizard. No
-              merge request or build changes are needed.
-            </p>
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
-                <label
-                  htmlFor="existing-manifests"
-                  className="mb-2 block text-sm"
-                >
-                  Manifest directory
-                </label>
-                <Input
-                  id="existing-manifests"
-                  value={manifestPath}
-                  onChange={(e) => setManifestPath(e.target.value)}
-                />
-              </div>
-              <Button
-                type="button"
-                disabled={!sourceId || !manifestPath}
-                variant="outline"
-                nativeButton={false}
-                render={<Link href={importURL} />}
-              >
-                Use existing manifests
-              </Button>
-            </div>
-            {inspection && inspection.manifestPaths.length > 0 && (
-              <p className="text-xs break-words text-muted-foreground">
-                Found: {inspection.manifestPaths.slice(0, 8).join(", ")}
-              </p>
+            {!owner && !profiles.length && <p className="text-sm text-muted-foreground">Ask your workspace administrator to configure a publishing profile for this template, or to connect existing deployment manifests for you.</p>}
+            {!sources.length && <p className="text-sm text-muted-foreground">Connect your existing GitLab repository first. This flow never creates a repository.</p>}
+            {owner && (
+              <section className="space-y-3 border-t pt-5">
+                <div>
+                  <h3 className="text-sm font-medium">Already have deployment manifests?</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">Connect them directly with the application wizard. No merge request or build changes are needed.</p>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <PublishingField label="Manifest directory" htmlFor="existing-manifests" className="min-w-60 flex-1">
+                    <Input id="existing-manifests" value={manifestPath} onChange={(e) => setManifestPath(e.target.value)} className="font-mono" />
+                  </PublishingField>
+                  <Button type="button" disabled={!sourceId || !manifestPath} variant="outline" nativeButton={false} render={<Link href={importURL} />}>Use existing manifests</Button>
+                </div>
+              </section>
             )}
-          </PublishingCard>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={
-            !sourceId ||
-            !name ||
-            (!manual && !profiles.length) ||
-            (manual && !gitlabToken)
-          }
-          onClick={() => void run("inspect")}
-        >
-          Inspect repository
-        </Button>
-        {inspection && (
-          <>
-            <div className="grid gap-4 md:grid-cols-3">
-              <PublishingCard>
-                <p className="text-sm font-medium">Dockerfile</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {inspection.hasDockerfile
-                    ? "Reuse existing Dockerfile"
-                    : inspection.hasPipeline
-                      ? "Owned by your existing build"
-                      : "Generate from the selected template"}
-                </p>
-              </PublishingCard>
-              <PublishingCard>
-                <p className="text-sm font-medium">GitLab pipeline</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {inspection.hasPipeline
-                    ? "Keep existing pipeline"
-                    : "Add a build and publish pipeline"}
-                </p>
-              </PublishingCard>
-              <PublishingCard>
-                <p className="text-sm font-medium">Deployment files</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {inspection.manifestPaths.length
-                    ? `${inspection.manifestPaths.length} possible manifest files found`
-                    : "Generate deployment files"}
-                </p>
-              </PublishingCard>
-            </div>
-            <h2 className="pt-2 text-base font-medium">
-              Prepare missing deployment files
-            </h2>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          </div> },
+          { title: "Setup", heading: "What JustCD will add", description: "Based on what the repository already has. Fill in what is needed for the missing files.", summary: inspection ? [inspection.hasDockerfile ? "Dockerfile kept" : "Dockerfile added", inspection.hasPipeline ? "pipeline kept" : "pipeline added"].join(" · ") : undefined, content: inspection ? <div className="space-y-5">
+            <dl className="grid gap-4 sm:grid-cols-3">
+              {([
+                ["Dockerfile", inspection.hasDockerfile ? "Reuse the existing Dockerfile" : inspection.hasPipeline ? "Owned by your existing build" : "Generate from the template"],
+                ["GitLab pipeline", inspection.hasPipeline ? "Keep the existing pipeline" : "Add a build and publish pipeline"],
+                ["Deployment files", inspection.manifestPaths.length ? `${inspection.manifestPaths.length} possible manifest file${inspection.manifestPaths.length === 1 ? "" : "s"} found` : "Generate deployment files"],
+              ] as const).map(([label, value]) => <div key={label} className="space-y-0.5"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-sm">{value}</dd></div>)}
+            </dl>
+            {inspection.manifestPaths.length > 0 && <p className="text-xs break-words text-muted-foreground">Found: <span className="font-mono">{inspection.manifestPaths.slice(0, 8).join(", ")}</span></p>}
+            <div className="border-t pt-5">
+            <div className="grid gap-4 md:grid-cols-2">
               {!inspection.hasDockerfile &&
                 !inspection.hasPipeline &&
                 (template.runtime === "python-static" ? (
@@ -618,7 +542,7 @@ export function ExistingProject({
                 )}
               {manual && (
                 <>
-                  <div className="md:col-span-2 lg:col-span-3">
+                  <div className="md:col-span-2">
                     <PublishingCheckbox
                       id="existing-create-namespace"
                       checked={createNamespace}
@@ -758,51 +682,33 @@ export function ExistingProject({
                 </>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">
-              The proposal adds files only. Existing secrets, repository
-              settings, Dockerfiles and pipelines stay under your control.
-            </p>
-            <Button
-              type="submit"
-              disabled={!sourceId || (!manual && !profiles.length)}
-            >
-              Review proposed files
-            </Button>
-          </>
-        )}
+            </div>
+            <p className="text-sm text-muted-foreground">The proposal only adds files. Existing secrets, repository settings, Dockerfiles and pipelines stay under your control.</p>
+          </div> : null },
+          { title: "Review", heading: "Review the merge request", description: plan ? `Based on commit ${plan.sha.slice(0, 12)}. Changing the repository or settings needs a fresh review.` : undefined, content: plan ? <div className="space-y-4">
+            {plan.notes.map((note) => <p key={note} className="text-sm leading-6 text-muted-foreground">{note}</p>)}
+            <ul className="divide-y rounded-lg border">
+              {plan.files.map((file) => (
+                <li key={file.file_path} className="px-3 py-2.5">
+                  <Disclosure summary={<span className="font-mono text-sm">+ {file.file_path}</span>}>
+                    <pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs"><code>{file.content}</code></pre>
+                  </Disclosure>
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm text-muted-foreground">Opens a merge request and registers an application with manual deployment. Merge it and let the first build finish before deploying.</p>
+          </div> : null },
+        ]} footer={<>
+          {step === 1
+            ? <Button type="button" variant="outline" onClick={onBack}>Back</Button>
+            : <Button type="button" variant="outline" onClick={() => setView(step - 1)}>Back</Button>}
+          {step === 1
+            ? <Button type="submit" loading={busy} disabled={!canInspect}>Inspect repository</Button>
+            : step === 2
+              ? <Button type="submit" loading={busy} disabled={!sourceId || (!manual && !profiles.length)}>Review proposed files</Button>
+              : <Button type="submit" loading={busy} disabled={!plan || plan.needsImage}>{busy ? "Creating…" : "Create merge request"}</Button>}
+        </>} />
       </fieldset>
-      {plan && (
-        <PublishingCard contentClassName="space-y-4">
-          <h2 className="text-base font-medium">Review additions</h2>
-          <p className="text-xs text-muted-foreground">
-            Based on commit {plan.sha.slice(0, 12)}. Changes to the repository
-            or settings require a fresh review.
-          </p>
-          {plan.notes.map((note) => (
-            <p key={note} className="text-sm leading-6 text-muted-foreground">
-              {note}
-            </p>
-          ))}
-          {plan.files.map((file) => (
-            <Disclosure key={file.file_path} summary={`Add ${file.file_path}`}>
-              <pre className="max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">
-                <code>{file.content}</code>
-              </pre>
-            </Disclosure>
-          ))}
-          <p className="text-sm text-muted-foreground">
-            Creates a merge request and registers an application with manual
-            deployment. Merge and finish the first build before deploying.
-          </p>
-          <Button
-            type="button"
-            disabled={busy || plan.needsImage}
-            onClick={() => void run("publish")}
-          >
-            {busy ? "Creating…" : "Create merge request"}
-          </Button>
-        </PublishingCard>
-      )}
     </form>
   )
 }

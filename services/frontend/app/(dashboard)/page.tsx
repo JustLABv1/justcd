@@ -119,22 +119,17 @@ export default function OverviewPage() {
     failed: syncSummary!.failed,
     total: syncSummary!.total,
     label: syncHistory.range === "7d" ? "7 days" : "24 h",
-    series: syncHistoryData.buckets.map((bucket) => bucket.failed),
+
   } : null
+
+  const quietWeek = syncHistory.range === "7d" && failedSyncs?.total === 0
+  const recentSyncsVisible = syncHistory.result.loading || !!syncHistory.result.error || syncApplications.some(app => app.startedAt)
 
   return (
     <>
       <PageHeading
         title="Overview"
-        description={workspace ? `${workspace.name} · what needs you right now, and how delivery is going.` : "Select a workspace to view its delivery status."}
-        metadata={workspaceId && health.loaded && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge size="sm" dot variant={problems.some((row) => row.health.level === "critical") ? "destructive" : problems.length ? "warning" : rows.length ? "success" : "secondary"}>
-              {rows.length ? (problems.length ? `${rows.length - problems.length} of ${rows.length} connections reachable` : `All ${rows.length} connections reachable`) : "No connections yet"}
-            </Badge>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" nativeButton={false} render={<Link href={connectionsHref} />}>Manage connections</Button>
-          </div>
-        )}
+        description={workspace ? `Workspace ${workspace.name}` : "Select a workspace to view its delivery status."}
         actions={
           <>
             {workspaceId && <AIAssistant key={`ask-${workspaceId}`} workspaceId={workspaceId} features={["ask"]} buttonLabel="Ask AI" />}
@@ -156,7 +151,7 @@ export default function OverviewPage() {
       ) : loading && !total ? (
         <CollectionSkeleton />
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {health.failed.length > 0 && <p role="status" className="text-sm text-muted-foreground">Could not load {health.failed.map((key) => failedLabels[key]).join(", ")}. Some numbers may be incomplete.</p>}
 
           {problems.length > 0 && (
@@ -174,14 +169,13 @@ export default function OverviewPage() {
           <SummaryKpis
             total={total}
             healthy={synced}
-            attention={attention.length + stalled.length}
-            urgent={urgent}
             approvals={health.approvals.length}
             failedSyncs={failedSyncs}
-            hrefs={{ applications: listHref(attention.length + stalled.length ? "attention" : undefined), approvals: "/approvals", syncs: "#sync-activity" }}
+            connections={{ total: rows.length, problems: problems.length, critical: problems.some((row) => row.health.level === "critical"), loaded: health.loaded }}
+            hrefs={{ applications: listHref(attention.length + stalled.length ? "attention" : undefined), approvals: "/approvals", syncs: "#sync-activity", connections: connectionsHref }}
           />
 
-          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+          <div className={health.approvals.length || recentSyncsVisible ? "grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}>
             <Frame>
               <Frame.Header>
                 <Frame.Title as="h2" className="flex items-center gap-2">
@@ -200,8 +194,7 @@ export default function OverviewPage() {
                     <AttentionRow key={item.id} tone={destructive ? "destructive" : "warning"} icon={destructive ? Alert02Icon : AlertCircleIcon}
                       title={<span className="flex flex-wrap items-center gap-2"><Link href={appHref(item.id)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{item.name}</Link>{item.severity && <Badge variant={severityVariant[item.severity]} size="sm">{severityLabel[item.severity]}</Badge>}</span>}
                       actions={<Button size="sm" variant="outline" nativeButton={false} render={<Link href={appHref(item.id, item.tab)} />}>{tabActions[item.tab] ?? tabActions.overview}</Button>}>
-                      <p className="text-sm">{item.headline}</p>
-                      {item.next && <p className="text-sm text-muted-foreground">Next: {item.next}</p>}
+                      <p className="text-sm text-muted-foreground"><span className="text-foreground">{item.headline}</span>{item.next && <> · {item.next}</>}</p>
                     </AttentionRow>
                   )
                 }) : (
@@ -221,7 +214,7 @@ export default function OverviewPage() {
               {triage.error && !triage.triage && <p role="status" className="px-4 py-2 text-xs text-muted-foreground">Priority ranking is unavailable right now.</p>}
             </Frame>
 
-            <div className="min-w-0 space-y-6">
+            <div className="min-w-0 space-y-4">
               {health.approvals.length > 0 && (
                 <Frame>
                   <Frame.Header>
@@ -242,7 +235,7 @@ export default function OverviewPage() {
                 </Frame>
               )}
 
-              <Frame>
+              {recentSyncsVisible && <Frame>
                 <Frame.Header>
                   <Frame.Title as="h2">Recent syncs</Frame.Title>
                   <Frame.Action><FrameLink href={listHref()}>Applications</FrameLink></Frame.Action>
@@ -264,20 +257,17 @@ export default function OverviewPage() {
                       </LinkRow>
                     )) : <p className="px-4 py-6 text-center text-sm text-muted-foreground">No syncs yet.</p>}
                 </Frame.Panel>
-              </Frame>
+              </Frame>}
             </div>
           </div>
 
-          {workspaceId && total > 0 && (
-            <DeliverySection {...delivery} range={deliveryRange} onRangeChange={setDeliveryRange} applicationHref={(id) => appHref(id, "activity")} />
-          )}
 
-          {workspaceId && (
-            <div id="sync-activity" className={`grid scroll-mt-20 items-start gap-6 ${total > 0 ? "xl:grid-cols-2" : ""}`}>
-              <SyncHistoryChartView state={syncHistory} plotHeight={180} />
-              {total > 0 && <WorkspaceDigest key={workspaceId} workspaceId={workspaceId} />}
-            </div>
-          )}
+          {workspaceId && total > 0 && <DeliverySection {...delivery} range={deliveryRange} onRangeChange={setDeliveryRange} applicationHref={(id) => appHref(id, "activity")} />}
+
+          {workspaceId && <div id="sync-activity" className={`grid min-w-0 items-start gap-4 ${quietWeek && total > 0 ? "" : "xl:grid-cols-2"}`}>
+            {(!quietWeek || !total) && <SyncHistoryChartView state={syncHistory} plotHeight={180} />}
+            {total > 0 && <WorkspaceDigest key={workspaceId} workspaceId={workspaceId} />}
+          </div>}
         </div>
       )}
     </>

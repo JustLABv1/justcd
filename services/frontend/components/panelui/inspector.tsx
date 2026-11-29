@@ -56,16 +56,16 @@ const inspectorVariants = tv({
   slots: {
     root: 'group/inspector flex items-start gap-2 data-[orientation=vertical]:flex-row',
     rail: [
-      'relative isolate flex shrink-0 flex-col items-center gap-1 rounded-[20px] bg-popover p-1.5 text-popover-foreground',
+      'relative isolate flex shrink-0 flex-col items-center gap-1 rounded-xl bg-popover p-1.5 text-popover-foreground',
       'shadow-[0_10px_30px_-12px_rgb(0_0_0/0.3)] ring-1 ring-foreground/[0.06] dark:ring-foreground/10',
     ],
     marker: [
-      'absolute -z-10 rounded-[14px] bg-primary shadow-[0_1px_2px_rgb(0_0_0/0.18),inset_0_1px_0_rgb(255_255_255/0.18)]',
+      'absolute -z-10 rounded-lg bg-primary shadow-[0_1px_2px_rgb(0_0_0/0.18),inset_0_1px_0_rgb(255_255_255/0.18)]',
       'top-(--active-tab-top) left-(--active-tab-left) h-(--active-tab-height) w-(--active-tab-width)',
       `transition-[top,height] duration-[380ms] ${EASE} motion-reduce:transition-none`,
     ],
     tab: [
-      'relative z-10 inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[14px] outline-none select-none',
+      'relative z-10 inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none select-none',
       'text-muted-foreground transition-[color,background-color,scale] duration-150',
       'hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.94]',
       'data-active:bg-transparent data-active:text-primary-foreground data-active:hover:bg-transparent',
@@ -80,7 +80,7 @@ const inspectorVariants = tv({
       'data-instant:duration-0 motion-reduce:transition-none',
     ],
     panel: [
-      'relative flex w-72 min-w-0 flex-col overflow-hidden rounded-[22px] bg-popover text-popover-foreground',
+      'relative flex w-72 min-w-0 flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground',
       'shadow-[0_10px_30px_-12px_rgb(0_0_0/0.3)] ring-1 ring-foreground/[0.06] dark:ring-foreground/10',
     ],
     page: [

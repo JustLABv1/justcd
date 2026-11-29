@@ -10,11 +10,9 @@ import {
 import { api } from "@/lib/api"
 import { templatesUrl } from "@/lib/publishing"
 import { ErrorNotice } from "@/components/workspace-ui"
-import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
-import { Card } from "@/components/panelui/card"
-import { Section } from "@/components/section"
+import { ChoiceCards } from "@/components/panelui/choice-cards"
 import { Input } from "@/components/panelui/input"
 import { Chip } from "@/components/panelui/chip"
 
@@ -93,13 +91,20 @@ export function TemplateGlyph({
   )
 }
 
-export function TemplateCatalog({
-  onSelect,
-  aside,
+/**
+ * The template choice, the first step of publishing: search and categories over selectable tiles.
+ * Each tile says whether the workspace has a publishing profile for it, since that decides which
+ * methods the next step offers.
+ */
+export function TemplatePicker({
+  value,
+  onValueChange,
+  profileCount,
 }: {
-  onSelect: (template: ApplicationTemplate) => void
-  /** Shown beside the page title, for example a link to manage publishing profiles. */
-  aside?: React.ReactNode
+  value?: string
+  onValueChange: (template: ApplicationTemplate) => void
+  /** Publishing profiles available for a template in this workspace. */
+  profileCount: (templateId: string) => number
 }) {
   const [templates, setTemplates] = useState<ApplicationTemplate[]>([])
   const [error, setError] = useState<unknown>(null)
@@ -140,66 +145,55 @@ export function TemplateCatalog({
     ...Array.from(new Set(["R", "Python", "Geospatial", "Websites", ...templates.map((template) => template.category)])),
   ]
   return (
-    <div className="space-y-5 pb-5">
-      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-1 basis-72">
-          <h1 className="text-2xl font-semibold tracking-tight">Choose an app template</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">
-            Pick a runtime and JustCD sets up the repository, build and deployment for you.
-          </p>
-        </div>
-        {aside}
-      </header>
-
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-full overflow-x-auto">
           <Chip.Group multiple={false} value={[category]} onValueChange={(next) => { if (next[0]) setCategory(next[0]) }} aria-label="Template category">
-            {categories.map((value) => <Chip key={value} value={value}>{value}</Chip>)}
+            {categories.map((item) => <Chip key={item} value={item}>{item}</Chip>)}
           </Chip.Group>
         </div>
-        <Input.Group className="w-full sm:w-72">
+        <Input.Group className="w-full sm:w-56">
           <Input.Addon><HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.7} /></Input.Addon>
-          <Input aria-label="Search templates" placeholder="Search templates…" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <Input aria-label="Search templates" placeholder="Search…" value={search} onChange={(event) => setSearch(event.target.value)} />
         </Input.Group>
       </div>
 
-      {error != null && <ErrorNotice error={error} />}
+      {error != null && <>
+        <ErrorNotice error={error} inline />
+        <Button type="button" variant="outline" onClick={() => { setLoading(true); setReload((current) => current + 1) }}>Retry loading templates</Button>
+      </>}
       {loading && <p role="status" className="text-sm text-muted-foreground">Loading templates…</p>}
 
       {visible.length > 0 && (
-        <Section title={category === "All" ? "All templates" : category} description={`${visible.length} ${visible.length === 1 ? "template" : "templates"}`}>
-          <div aria-label="Application templates" className="grid gap-3 sm:grid-cols-2">
-            {visible.map((template) => <Card key={template.id} size="sm">
-              <Card.Header>
-                <Card.Title className="flex flex-wrap items-center gap-2 text-sm"><TemplateGlyph template={template} />{template.name}{template.custom && <Badge size="sm" variant="outline">Custom</Badge>}</Card.Title>
-                <Card.Description>{template.description}</Card.Description>
-              </Card.Header>
-              <Card.Content className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-muted-foreground">{template.detail}</p>
-                <Button variant="outline" size="sm" onClick={() => onSelect(template)} aria-label={`Use ${template.name} template`}>Use template</Button>
-              </Card.Content>
-            </Card>)}
-          </div>
-        </Section>
+        <ChoiceCards columns={1} className="sm:grid-cols-2" aria-label="Application template" value={value ?? ""} onValueChange={(id) => { const next = templates.find((template) => template.id === id); if (next) onValueChange(next) }}>
+          {visible.map((template) => {
+            const count = profileCount(template.id)
+            return (
+              <ChoiceCards.Item key={template.id} value={template.id} className="p-3">
+                <span className="flex items-start gap-3 pe-6">
+                  <TemplateGlyph template={template} className="size-9" />
+                  <span className="min-w-0 space-y-1">
+                    <ChoiceCards.Label className="flex flex-wrap items-center gap-2 p-0">{template.name}{template.custom && <Badge size="sm" variant="outline">Custom</Badge>}</ChoiceCards.Label>
+                    <ChoiceCards.Description className="line-clamp-2 p-0">{template.description}</ChoiceCards.Description>
+                  </span>
+                </span>
+                <span className="mt-auto flex items-center justify-between gap-3 border-t pt-2 text-xs text-muted-foreground">
+                  <span className="min-w-0 truncate">{template.detail}</span>
+                  <span className={`shrink-0 ${count ? "text-success" : ""}`}>{count ? `${count} profile${count === 1 ? "" : "s"}` : "No profile"}</span>
+                </span>
+              </ChoiceCards.Item>
+            )
+          })}
+        </ChoiceCards>
       )}
 
       {!loading && !error && !visible.length && (
-        <div role="status" className="px-6 py-12 text-center">
-          <p className="font-medium">No templates found</p>
-          <p className="mt-2 text-sm text-muted-foreground">Try another search or category.</p>
-          <Button type="button" variant="outline" className="mt-5" onClick={() => { setSearch(""); setCategory("All") }}>Clear filters</Button>
+        <div role="status" className="rounded-lg border border-dashed px-6 py-10 text-center">
+          <p className="text-sm font-medium">No templates found</p>
+          <p className="mt-1 text-sm text-muted-foreground">Try another search or category.</p>
+          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => { setSearch(""); setCategory("All") }}>Clear filters</Button>
         </div>
       )}
-      {error != null && (
-        <Button type="button" variant="outline" onClick={() => { setLoading(true); setReload((current) => current + 1) }}>Retry loading templates</Button>
-      )}
-
-      <Alert tone="info" variant="plain">
-        <Alert.Icon />
-        <Alert.Description>
-          Create a new GitLab project from your application ZIP, or reuse an existing repository and build. Your platform’s credentials and deployment approval rules stay in control.
-        </Alert.Description>
-      </Alert>
     </div>
   )
 }

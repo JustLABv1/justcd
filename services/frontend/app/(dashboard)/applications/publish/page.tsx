@@ -1,12 +1,12 @@
 "use client"
 
 import { Card } from "@/components/panelui/card"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
 import {
-  TemplateCatalog,
+  TemplatePicker,
   TemplateGlyph,
   entryLabel,
   layoutSummary,
@@ -14,18 +14,17 @@ import {
 } from "@/components/applications/template-catalog"
 import { PublishingFlow } from "@/components/applications/publishing-flow"
 import { ExistingProject } from "@/components/applications/existing-project"
+import { ManualPublish } from "@/components/applications/manual-publish"
 import { PublishingServicesPicker, servicesProblem } from "@/components/applications/publishing-services"
 import type { ServiceSelection } from "@/lib/publishing"
 import { ArchiveUpload } from "@/components/applications/archive-upload"
 import {
-  PublishingCard,
   PublishingField,
-  PublishingSection,
 } from "@/components/applications/publishing-fields"
-import { Alert } from "@/components/panelui/alert"
 import { Button } from "@/components/panelui/button"
 import { Input } from "@/components/panelui/input"
-import { PanelSelect } from "@/components/applications/panel-wizard"
+import { PanelSelect, PanelWizard, ReviewGroup, type PanelWizardStep } from "@/components/applications/panel-wizard"
+import { ChoiceCards } from "@/components/panelui/choice-cards"
 import { Disclosure } from "@/components/ui/collapsible"
 import { ErrorNotice } from "@/components/workspace-ui"
 import { usePublishingDraft } from "@/hooks/use-publishing-draft"
@@ -34,7 +33,7 @@ import { usePublishingLimits } from "@/hooks/use-publishing-limits"
 import { api } from "@/lib/api"
 import { selectedWorkspaceId, templatesUrl } from "@/lib/publishing"
 import { WorkspaceNote } from "@/components/applications/workspace-note"
-import { showInvalid } from "@/components/applications/wizard"
+import { showInvalid, useWizard } from "@/components/applications/wizard"
 import {
   publishProject,
   publishingSize,
@@ -45,7 +44,11 @@ import type { ListResponse, Workspace } from "@/lib/types"
 
 export default function PublishApplicationPage() {
   const { limits, error: limitsError } = usePublishingLimits()
-  const [method, setMethod] = useState<"profile" | "existing" | null>(null)
+  const wizard = useWizard(5, "publish")
+  const [choice, setChoice] = useState<"profile" | "existing" | "manual" | null>(null)
+  const [picked, setPicked] = useState<ApplicationTemplate | null>(null)
+  const [stepIssue, setStepIssue] = useState("")
+  const [method, setMethod] = useState<"profile" | "existing" | "manual" | null>(null)
   const [template, setTemplate] = useState<ApplicationTemplate | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workspaceId, setWorkspaceId] = useState("")
@@ -93,10 +96,12 @@ export default function PublishApplicationPage() {
         setTemplate(selected)
       }
       setMethod(
-        data.method === "profile" || data.method === "existing"
+        data.method === "profile" || data.method === "existing" || data.method === "manual"
           ? data.method
           : null
       )
+      // Coming back from the manual setup (its "Method" step) keeps that method selected.
+      if (new URLSearchParams(window.location.search).get("method") === "manual") setChoice("manual")
       setServiceSelection(data.serviceSelection)
       setProfileId(data.profileId)
       setName(data.name)
@@ -160,6 +165,27 @@ export default function PublishApplicationPage() {
       active = false
     }
   }, [workspaceId])
+  // A link with ?templateId= (for example the old manual publishing URL) opens that template once,
+  // when no draft already chose one. Later, "Cancel" back to the catalog must not reopen it.
+  const urlTemplateUsed = useRef(false)
+  useEffect(() => {
+    if (!draft.ready || !workspaceId || urlTemplateUsed.current) return
+    urlTemplateUsed.current = true
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get("templateId")
+    if (!id || template) return
+    let active = true
+    api<ListResponse<ApplicationTemplate>>(templatesUrl(workspaceId))
+      .then(({ items }) => {
+        const selected = items.find((item) => item.id === id)
+        if (!active || !selected) return
+        setTemplate(selected)
+        setEntryPoint(selected.entryPoint)
+        if (query.get("method") === "manual") setChoice("manual")
+      })
+      .catch((cause) => { if (active) setError(cause) })
+    return () => { active = false }
+  }, [draft.ready, workspaceId, template])
   async function publish(event: React.FormEvent) {
     event.preventDefault()
     if (!showInvalid(event.currentTarget as HTMLElement)) return
@@ -254,279 +280,175 @@ export default function PublishApplicationPage() {
     )
   if (workspaceId && !draft.ready)
     return <PublishingDraftNotice draft={draft} />
-  if (!template)
-    return (
-      <div className="space-y-5">
-        {(draft.restored || draft.error) && (
-          <PublishingDraftNotice draft={draft} />
-        )}
-        <TemplateCatalog
-          aside={management}
-          onSelect={(next) => {
-            setMethod(null)
-            setTemplate(next)
-            setEntryPoint(next.entryPoint)
-            setBuildCommand("python build_html.py")
-            setOutputDir("dist")
-            setFile(null)
-            setServiceSelection(""); setDatabasePassword("")
-            setProfileId("")
-            setError(null)
-          }}
-        />
-      </div>
-    )
-  const manualURL = `/applications/publish/manual?workspaceId=${encodeURIComponent(workspaceId)}&templateId=${encodeURIComponent(template.id)}`
-  if (method === "existing")
-    return (
-      <ExistingProject
-        key={`${workspaceId}-${template.id}`}
-        workspaceId={workspaceId}
-        owner={workspace?.role === "owner"}
-        template={template}
-        profiles={choices}
-        onPublished={() => draft.clear()}
-        onBack={() => setMethod(null)}
-      />
-    )
-  if (!method)
+  if (!template) {
+    const choose = (next: ApplicationTemplate) => {
+      setMethod(null)
+      setChoice(null)
+      setStepIssue("")
+      wizard.setStep(1)
+      setTemplate(next)
+      setEntryPoint(next.entryPoint)
+      setBuildCommand("python build_html.py")
+      setOutputDir("dist")
+      setFile(null)
+      setServiceSelection(""); setDatabasePassword("")
+      setProfileId("")
+      setError(null)
+    }
     return (
       <div className="space-y-5 pb-5">
-        <Button
-          type="button"
-          variant="ghost"
-          className="-ml-3 gap-2 text-muted-foreground"
-          onClick={() => setTemplate(null)}
-        >
-          <HugeiconsIcon icon={ArrowLeft01Icon} />
-          All templates
-        </Button>
         <header className="flex items-start gap-4">
-          <TemplateGlyph template={template} className="size-11 bg-muted/50" />
           <div>
-            <h1 className="text-xl font-medium tracking-tight">
-              How would you like to publish {template.name}?
-            </h1>
-            <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              Create a new project from a ZIP, or reuse an existing Git
-              repository.
-            </p>
+            <h1 className="text-2xl font-semibold tracking-tight">Publish an application</h1>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">Bring your code as a ZIP or an existing GitLab repository. JustCD sets up the repository, build and deployment; your platform&apos;s credentials and approval rules stay in control.</p>
           </div>
           <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
         </header>
-        {error != null && <ErrorNotice error={error} />}
-        <div className="grid gap-4 md:grid-cols-3">
-          <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
-            <h2 className="text-base font-medium">
-              Use an existing Git project
-            </h2>
-            <p className="flex-1 text-sm leading-6 text-muted-foreground">
-              Keep your repository and existing build files. Inspect what is
-              there and add missing files through a merge request.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Works with a GitLab repository you already have.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!workspaceId}
-              onClick={() => setMethod("existing")}
-            >
-              Use existing Git project
-            </Button>
-          </PublishingCard>
-          <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
-            <h2 className="text-base font-medium">
-              New project from ZIP with a profile
-            </h2>
-            <p className="flex-1 text-sm leading-6 text-muted-foreground">
-              Use an administrator-approved runtime and destination. Repository,
-              build settings, and credentials are already configured.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {loading
-                ? "Checking available profiles…"
-                : choices.length
-                  ? `${choices.length} ${choices.length === 1 ? "profile available" : "profiles available"} for ${template.name}`
-                  : `No profile configured for ${template.name} in this workspace.`}
-            </p>
-            {management}
-            <Button
-              type="button"
-              disabled={loading || !choices.length}
-              onClick={() => setMethod("profile")}
-            >
-              Use publishing profile
-            </Button>
-          </PublishingCard>
-          <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
-            <h2 className="text-base font-medium">
-              New project from ZIP, manual setup
-            </h2>
-            <p className="flex-1 text-sm leading-6 text-muted-foreground">
-              Set up GitLab, build images, registry access, secrets, and the
-              deployment destination with a guided wizard.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {workspace?.role === "owner"
-                ? "Available with or without publishing profiles."
-                : "Manual setup requires a workspace owner."}
-            </p>
-            {workspace?.role === "owner" ? (
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={<Link href={manualURL} />}
-              >
-                Set up manually
-              </Button>
-            ) : (
-              <Button variant="outline" disabled>
-                Set up manually
-              </Button>
-            )}
-          </PublishingCard>
-        </div>
-        <PublishingFlow
-          template={template}
-          description="This is what happens for a new project from a ZIP. With an existing Git project, JustCD adds the build files to your repository through a merge request instead."
+        {draft.error && <PublishingDraftNotice draft={draft} />}
+        <PanelWizard
+          step={1}
+          onStepChange={() => {}}
+          idPrefix="publish-template"
+          aside={management}
+          steps={[
+            { title: "Template", heading: "What kind of app is it?", description: "The template sets the runtime, the files your upload needs, and how it is built.", content: (
+              <TemplatePicker value={picked?.id} onValueChange={setPicked} profileCount={(id) => profiles.filter((item) => item.templateId === id).length} />
+            ) },
+            ...["Method", "Application", "Source", "Review"].map((title) => ({ title, content: null })),
+          ]}
+          footer={<>
+            <Button variant="ghost" nativeButton={false} render={<Link href={workspaceId ? `/applications?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications"} />}>Cancel</Button>
+            <Button type="button" disabled={!picked} onClick={() => { if (picked) choose(picked) }}>{picked ? `Continue with ${picked.name}` : "Choose a template"}</Button>
+          </>}
         />
       </div>
     )
-  return (
-    <div className="space-y-5 pb-5">
-      <Button
-        type="button"
-        variant="ghost"
-        disabled={busy}
-        onClick={() => setMethod(null)}
-        className="-ml-3 gap-2 text-muted-foreground"
-      >
-        <HugeiconsIcon icon={ArrowLeft01Icon} />
-        Publishing options
-      </Button>
+  }
+  const owner = workspace?.role === "owner"
+  const mode = choice ?? (choices.length ? "profile" : "existing")
+  const options = profile?.services
+  const hasServices = Boolean(options?.databaseName || options?.vaultSecrets?.length || options?.allowEnvironment)
+  const destination = profile ? `${profile.clusterName} / ${profile.namespaceMode === "per-application" ? `${profile.namespacePrefix}${name || "<app-name>"}` : profile.namespace}` : ""
+  const sourceSummary = template.runtime === "python-static" ? `${buildCommand} → ${outputDir}` : entryPoint || template.entryPoint
+  const serviceSummary = [services.database && options?.databaseName, services.vaultSecrets.length && `${services.vaultSecrets.length} secret${services.vaultSecrets.length === 1 ? "" : "s"}`, services.environment?.length && `${services.environment.length} variable${services.environment.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ") || "None"
+  const titles = ["Method", "Application", "Source", "Services", "Review"]
+
+  /** What the current step still needs before Continue; native field checks run first in useWizard. */
+  function stepProblem(step: number) {
+    const problem = step === 1 ? (mode === "profile" && !choices.length ? `No publishing profile is set up for ${template!.name}. Choose another way, or ask an owner to add one.` : "")
+      : step === 2 ? (!profile ? "Choose a publishing profile." : "")
+      : step === 3 ? (!file ? "Choose a ZIP archive to upload." : !archiveValid ? "The ZIP has not passed the checks yet. Fix the problems listed under it, or wait for the check to finish." : "")
+      : step === 4 && profile ? servicesProblem(profile.services, services, databasePassword) || "" : ""
+    setStepIssue(problem)
+    return !problem
+  }
+  function next() {
+    if (wizard.step === 1 && mode !== "profile") {
+      setMethod(mode)
+      return
+    }
+    if (wizard.next(stepProblem)) { setError(null); if (wizard.step === 1) setMethod("profile") }
+  }
+
+  // One page for every method: the header stays, "Method" stays step 1, and only the steps after it change.
+  const pageHeader = <>
       <header className="flex items-start gap-4">
         <TemplateGlyph template={template} className="size-11 bg-muted/50" />
         <div>
-          <h1 className="text-xl font-medium tracking-tight">
-            Publish {template.name}
-          </h1>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            Bring your application. Your publishing profile handles the
-            repository, build, and deployment.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">Publish {template.name}</h1>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">Bring your application. JustCD creates the repository, builds it and deploys it.</p>
         </div>
         <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
       </header>
-      {(error ?? limitsError) != null && (
-        <ErrorNotice error={error ?? limitsError} />
-      )}
-      {!workspaces.length && (
-        <p className="text-sm text-muted-foreground">
-          Publishing requires the owner or deployer role in a workspace. Ask
-          your administrator for access.
-        </p>
-      )}
-      <form onSubmit={publish} noValidate className="space-y-5">
-        <fieldset
-          disabled={busy || !limits || !draft.ready}
-          className="min-w-0 space-y-5"
-        >
-          <PublishingSection title="Application" description="Name your app and choose the shared build and deployment settings it publishes with.">
-          <div className="grid gap-4 md:grid-cols-2">
-            <PublishingField
-              label="Application name"
-              htmlFor="publish-name"
-              hint="Choose a name for your new app and Git repository. Use lowercase letters, numbers, and hyphens."
-            >
-              <Input
-                id="publish-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                maxLength={63}
-                pattern="[a-z](([a-z0-9]|-)*[a-z0-9])?"
-                placeholder="regional-statistics"
-              />
-            </PublishingField>
-            <PublishingField
-              label="Publishing profile"
-              htmlFor="publish-profile"
-              hint={
-                profile
-                  ? `Shared build and deployment settings, not an existing app. Destination: ${profile.clusterName} / ${profile.namespaceMode === "per-application" ? `${profile.namespacePrefix}${name || "<app-name>"} · create if missing` : profile.namespace}`
-                  : "Choose shared build and deployment settings configured by your administrator. This does not select an existing app."
-              }
-            >
-              <PanelSelect
-                id="publish-profile"
-                value={profile?.id ?? ""}
-                onValueChange={(id) => { setProfileId(id); setServiceSelection(""); setDatabasePassword("") }}
-                items={choices.map((item) => ({
-                  value: item.id,
-                  label: `${item.name} · v${item.currentRevision}`,
-                }))}
-                placeholder={
-                  loading
-                    ? "Loading publishing profiles…"
-                    : "No publishing profiles available"
-                }
-                disabled={loading || !choices.length}
-              />
-            </PublishingField>
-          </div>
-          </PublishingSection>
-          {!loading && !choices.length && (
-            <PublishingCard contentClassName="space-y-2">
-              <p className="text-sm font-medium">
-                No publishing profile for {template.name} in this workspace
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {workspace?.role === "owner"
-                  ? "Configure an approved runtime, credentials, and destination once to enable publishing."
-                  : "Ask your workspace administrator to enable a publishing profile for this template."}
-              </p>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
-                {management}
-                {workspace?.role === "owner" && (
-                  <Button
-                    variant="outline"
-                    nativeButton={false}
-                    render={<Link href={manualURL} />}
-                  >
-                    Set up manually
-                  </Button>
-                )}
-              </div>
-            </PublishingCard>
-          )}
-          <PublishingSection title="Source" description="Upload your project as a ZIP archive. JustCD checks it before anything is created.">
-            <div className="space-y-4">
-          <PublishingField
-            label="Application ZIP"
-            htmlFor="publish-archive"
-            hint={
-              limits
+  </>
+  // Template and method are the first two steps of every publishing path; either can be changed from the rail.
+  const toCatalog = () => { setMethod(null); setChoice(null); setStepIssue(""); wizard.setStep(1); setPicked(template); setTemplate(null) }
+  const templateStep = { title: "Template", summary: template.name, onSelect: toCatalog }
+  const toMethod = (current: "existing" | "manual") => () => { setMethod(null); setChoice(current); wizard.setStep(1) }
+  if (method === "manual")
+    return (
+      <div className="space-y-5 pb-5">
+        {pageHeader}
+        <ManualPublish
+          key={`${workspaceId}-${template.id}`}
+          template={template}
+          workspaceId={workspaceId}
+          onBack={toMethod("manual")}
+          prefix={[templateStep, { title: "Method", summary: "ZIP, manual setup", onSelect: toMethod("manual") }]}
+        />
+      </div>
+    )
+  if (method === "existing")
+    return (
+      <div className="space-y-5 pb-5">
+        {pageHeader}
+        <ExistingProject
+          key={`${workspaceId}-${template.id}`}
+          embedded
+          workspaceId={workspaceId}
+          owner={owner}
+          template={template}
+          profiles={choices}
+          onPublished={() => draft.clear()}
+          onBack={toMethod("existing")}
+          prefix={[templateStep, { title: "Method", summary: "Existing Git project", onSelect: toMethod("existing") }]}
+        />
+      </div>
+    )
+
+  return (
+    <div className="space-y-5 pb-5">
+      {pageHeader}
+      {!workspaces.length && <p className="text-sm text-muted-foreground">Publishing requires the owner or deployer role in a workspace. Ask your administrator for access.</p>}
+
+      <form onSubmit={(event) => { if (!wizard.isLast) { event.preventDefault(); next(); return } void publish(event) }} noValidate className="min-w-0">
+        <fieldset disabled={busy || !draft.ready} className="min-w-0">
+          <PanelWizard step={wizard.step} onStepChange={(step) => { setStepIssue(""); wizard.setStep(step) }} idPrefix="publish" prefix={[templateStep]} aside={<PublishingDraftNotice draft={draft} compact />} notice={<>
+            {(error ?? limitsError) != null && <ErrorNotice error={error ?? limitsError} />}
+            {stepIssue && <p role="alert" className="mb-5 text-sm text-destructive">{stepIssue}</p>}
+          </>} steps={((all: PanelWizardStep[]) => mode === "profile" ? all : [all[0], ...(mode === "existing" ? ["Repository", "Setup", "Review"] : ["Application", "Repository", "Build", "Secrets", "Deployment", "Review"]).map((title) => ({ title, content: null }))])([
+            { title: "Method", description: "How your code gets to JustCD.", summary: mode === "profile" ? "ZIP with a profile" : mode === "existing" ? "Existing Git project" : "ZIP, manual setup", content: <div className="space-y-4">
+              <ChoiceCards columns={1} aria-label="Publishing method" value={mode} onValueChange={(next) => { if (next === "profile" || next === "existing" || next === "manual") { setChoice(next); setStepIssue("") } }}>
+                <ChoiceCards.Item value="profile" disabled={!choices.length && !loading}>
+                  <ChoiceCards.Label>New project from a ZIP, with a publishing profile</ChoiceCards.Label>
+                  <ChoiceCards.Description>{loading ? "Checking available profiles…" : choices.length ? `Recommended. Repository, build, credentials and destination are already set up · ${choices.length} ${choices.length === 1 ? "profile" : "profiles"} for ${template.name}.` : `No profile for ${template.name} in this workspace yet.`}</ChoiceCards.Description>
+                </ChoiceCards.Item>
+                <ChoiceCards.Item value="existing">
+                  <ChoiceCards.Label>Existing Git project</ChoiceCards.Label>
+                  <ChoiceCards.Description>Keep your GitLab repository and build files. JustCD adds what is missing through a merge request.</ChoiceCards.Description>
+                </ChoiceCards.Item>
+                <ChoiceCards.Item value="manual" disabled={!owner}>
+                  <ChoiceCards.Label>New project from a ZIP, manual setup</ChoiceCards.Label>
+                  <ChoiceCards.Description>{owner ? "Set up GitLab, images, registry access, secrets and destination yourself in a guided flow." : "Needs a workspace owner."}</ChoiceCards.Description>
+                </ChoiceCards.Item>
+              </ChoiceCards>
+              {management && <div className="flex justify-end">{management}</div>}
+            </div> },
+            { title: "Application", description: "Name the app and choose the shared build and deployment settings it publishes with.", summary: name ? `${name} · ${profile?.name ?? ""}` : profile?.name, content: <div className="grid gap-5 md:grid-cols-2">
+              <PublishingField label="Application name" htmlFor="publish-name" hint="Also the name of the new Git repository. Lowercase letters, numbers and hyphens.">
+                <Input id="publish-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={63} pattern="[a-z](([a-z0-9]|-)*[a-z0-9])?" placeholder="regional-statistics" className="font-mono" />
+              </PublishingField>
+              <PublishingField label="Publishing profile" htmlFor="publish-profile" hint={profile ? `Destination ${destination}${profile.namespaceMode === "per-application" ? " · created if missing" : ""}` : "Shared build and deployment settings from your administrator, not an existing app."}>
+                <PanelSelect id="publish-profile" value={profile?.id ?? ""} onValueChange={(id) => { setProfileId(id); setServiceSelection(""); setDatabasePassword("") }} items={choices.map((item) => ({ value: item.id, label: item.name, description: `Revision ${item.currentRevision} · ${item.clusterName}` }))} placeholder={loading ? "Loading publishing profiles…" : "No publishing profiles available"} disabled={loading || !choices.length} />
+              </PublishingField>
+            </div> },
+            { title: "Source", description: "Upload your project as a ZIP. JustCD checks it before anything is created.", summary: file ? file.name : undefined, content: <div className="space-y-5">
+              <PublishingField label="Application ZIP" htmlFor="publish-archive" hint={
+                limits
                 ? `Up to ${publishingSize(limits.archiveBytes)} compressed and ${publishingSize(limits.expandedBytes)} expanded. ${template.runtime === "static" ? "Include index.html and assets in the website directory" : template.runtime === "python-static" ? "Optionally include requirements.txt" : template.runtime === "server" ? "Required files: " + (layoutSummary(template) || "your application and its dependency files") : "Include " + (template.runtime === "shiny" ? "renv.lock or packages.txt" : "requirements.txt")}${template.runtime === "static" ? "." : " at the archive root."} Remove local credentials before uploading.${profile?.packagePolicy === "enforce" ? " Packages must come from the approved mirror; other package sources are rejected." : ""}`
                 : "Loading upload limits…"
-            }
-          >
-            <ArchiveUpload
-              id="publish-archive"
-              file={file}
- validation={{ workspaceId, runtime: template.runtime, entryPoint: entryPoint || template.entryPoint, templateId: template.id, profileId: profile?.id }}
- onValidationChange={setArchiveValid}
-              onFileChange={(next) => {
-                setFile(next)
-                setArchiveValid(false)
-                setError(null)
-              }}
-              maxBytes={limits?.archiveBytes}
-              disabled={busy || !limits || !profile}
-            />
-          </PublishingField>
-          {template.runtime === "python-static" ? (
+              }>
+                <ArchiveUpload
+                  id="publish-archive"
+                  file={file}
+                  validation={{ workspaceId, runtime: template.runtime, entryPoint: entryPoint || template.entryPoint, templateId: template.id, profileId: profile?.id }}
+                  onValidationChange={setArchiveValid}
+                  onFileChange={(next) => { setFile(next); setArchiveValid(false); setError(null); setStepIssue("") }}
+                  maxBytes={limits?.archiveBytes}
+                  disabled={busy || !limits || !profile}
+                />
+              </PublishingField>
+              {template.runtime === "python-static" ? (
             <div className="grid gap-4 md:grid-cols-2">
               <PublishingField
                 label="Build command"
@@ -567,7 +489,7 @@ export default function PublishApplicationPage() {
               />
             </PublishingField>
           ) : (
-            <PublishingCard>
+            <div>
               <Disclosure summary="Application entry point">
                 <div className="max-w-lg">
                   <label
@@ -591,55 +513,47 @@ export default function PublishApplicationPage() {
                   </p>
                 </div>
               </Disclosure>
-            </PublishingCard>
-          )}
             </div>
-          </PublishingSection>
-          <PublishingServicesPicker options={profile?.services} value={services} password={databasePassword} onPasswordChange={setDatabasePassword} onChange={value => { if (!value.database) setDatabasePassword(""); setServiceSelection(JSON.stringify(value)) }} />
-          {profile && (
-            <PublishingFlow
-              template={template}
-              profile={profile}
-              services={services}
-              name={name}
-            />
           )}
-          {profile && (
-            <Alert tone="info" variant="plain" role="status">
-              <Alert.Icon />
-              <Alert.Title>
-                {profile.syncPolicy === "auto-safe"
-                  ? "Successful builds deploy automatically"
-                  : "Successful builds wait for a deployment review"}
-              </Alert.Title>
-              <Alert.Description>
-                {profile.syncPolicy === "auto-safe" ? "Workspace approval rules still apply. " : "You review and apply the plan before anything is deployed. "}
-                {profile.hostSuffix
-                  ? `Your app will use https://${name || "application-name"}.${profile.hostSuffix}.`
-                  : "This destination provides internal Service access."}
-              </Alert.Description>
-            </Alert>
-          )}
-          <Card size="sm">
-            <Card.Content>
-              <PublishingDraftNotice
-                draft={draft}
-                inline
-                note={busy ? "Creating the repository, configuring the build, and starting CI…" : "Your administrator’s settings and credentials are applied securely."}
-              >
-                <Button
-                  type="submit"
-                  loading={busy}
-                  disabled={!file || !archiveValid || !profile || !workspaceId || loading}
-                  className="h-10 px-5"
-                >
-                  {busy ? "Preparing your app…" : "Publish app"}
-                </Button>
-              </PublishingDraftNotice>
-            </Card.Content>
-          </Card>
+            </div> },
+            { title: "Services", description: "A database, secrets or environment variables, if your app needs them. The profile controls what is offered.", summary: serviceSummary, content: hasServices
+              ? <PublishingServicesPicker embedded options={options} value={services} password={databasePassword} onPasswordChange={setDatabasePassword} onChange={(value) => { if (!value.database) setDatabasePassword(""); setServiceSelection(JSON.stringify(value)); setStepIssue("") }} />
+              : <p className="text-sm text-muted-foreground">{profile ? `${profile.name} offers no database, secrets or environment variables. Nothing to choose here.` : "Choose a publishing profile first."}</p> },
+            { title: "Review", description: "Publishing creates the Git repository and starts the first build.", content: <div className="space-y-4">
+              <ReviewGroup title="Application" onEdit={() => wizard.setStep(2)} items={[
+                { label: "Template", value: template.name },
+                { label: "Name", value: <span className="font-mono">{name || "—"}</span> },
+                { label: "Profile", value: profile ? `${profile.name} · revision ${profile.currentRevision}` : "—" },
+                { label: "Destination", value: destination || "—" },
+              ]} />
+              <ReviewGroup title="Source" onEdit={() => wizard.setStep(3)} items={[
+                { label: "ZIP", value: file ? `${file.name} · ${publishingSize(file.size)}` : "—" },
+                { label: template.runtime === "python-static" ? "Build" : "Entry point", value: <span className="font-mono">{sourceSummary || "—"}</span> },
+              ]} />
+              <ReviewGroup title="Services" onEdit={() => wizard.setStep(4)} items={[{ label: "Enabled", value: serviceSummary }]} />
+              {profile && <section className="space-y-2.5 border-t pt-4">
+                <h3 className="text-sm font-medium">After publishing</h3>
+                <p className="text-sm text-muted-foreground">
+                  {profile.syncPolicy === "auto-safe" ? "Successful builds deploy automatically; workspace approval rules still apply. " : "Successful builds wait for you to review and apply the deployment plan. "}
+                  {profile.hostSuffix ? <>Your app will be at <span className="font-mono text-foreground">https://{name || "application-name"}.{profile.hostSuffix}</span>.</> : "This destination provides internal Service access."}
+                </p>
+              </section>}
+              {busy && <p role="status" className="text-sm text-muted-foreground">Creating the repository, configuring the build and starting CI…</p>}
+            </div> },
+          ])} footer={
+            <>
+              {wizard.step === 1
+                ? <Button type="button" variant="outline" onClick={toCatalog}>Change template</Button>
+                : <Button type="button" variant="outline" onClick={() => { setStepIssue(""); wizard.back() }}>Back</Button>}
+              {wizard.isLast
+                ? <Button key="submit" type="submit" loading={busy} disabled={!file || !archiveValid || !profile || !workspaceId || loading}>{busy ? "Preparing your app…" : "Publish app"}</Button>
+                : <Button key="next" type="button" onClick={(event) => { event.preventDefault(); next() }}>{wizard.step === 1 && mode === "existing" ? "Continue with Git project" : wizard.step === 1 && mode === "manual" ? "Open manual setup" : `Continue to ${titles[wizard.step]}`}</Button>}
+            </>
+          } />
         </fieldset>
       </form>
+
+      {profile && wizard.step === 5 && <div className="lg:ms-[260px] lg:max-w-[720px]"><PublishingFlow template={template} profile={profile} services={services} name={name} /></div>}
     </div>
   )
 }

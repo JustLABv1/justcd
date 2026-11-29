@@ -7,8 +7,7 @@ import { Button } from "@/components/panelui/button"
 import { Frame } from "@/components/panelui/frame"
 import { Kpi } from "@/components/panelui/kpi"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon, Clock01Icon, Layers01Icon, Rocket01Icon, Task01Icon } from "@hugeicons/core-free-icons"
-import { RollingNumber } from "@/components/panelui/rolling-number"
+import { Alert02Icon, Layers01Icon, Link04Icon, Task01Icon, Clock01Icon, Rocket01Icon } from "@hugeicons/core-free-icons"
 import { Section } from "@/components/section"
 import { Tabs } from "@/components/panelui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -43,64 +42,57 @@ export function FrameLink({ href, children }: { href: string; children: ReactNod
 type SummaryProps = {
   total: number
   healthy: number
-  attention: number
-  /** Attention includes something critical or high: draw it red rather than yellow. */
-  urgent: boolean
   approvals: number
-  failedSyncs: { failed: number; total: number; label: string; series: number[] } | null
-  hrefs: { applications: string; approvals: string; syncs: string }
+  failedSyncs: { failed: number; total: number; label: string } | null
+  connections: { total: number; problems: number; critical: boolean; loaded: boolean }
+  hrefs: { applications: string; approvals: string; syncs: string; connections: string }
 }
 
-/** Wraps a Kpi as a link to the place where its number is explained. */
-function KpiLink({ href, children }: { href: string; children: ReactNode }) {
-  return <Kpi surface render={<Link href={href} />} className="h-full gap-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring">{children}</Kpi>
-}
+/** Neutral Kpi parts read as quiet when there is nothing to count. */
+const quiet = (value: number | string) => value === 0 || value === "–" ? "text-muted-foreground" : undefined
 
 /**
- * Healthy, needing attention and everything else as one bar. Healthy and "needs attention" are
- * complements of the same total, so they are one number with its split, not two tiles.
+ * The workspace at a glance: one strip of figures that link to where they come from.
+ * "Needs attention" is not repeated here: the digest under it already counts it.
  */
-function SplitBar({ total, parts }: { total: number; parts: { value: number; className: string; label: string }[] }) {
-  return <div role="img" aria-label={parts.map((part) => `${part.value} ${part.label}`).join(", ")} className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
-    {parts.filter((part) => part.value > 0).map((part) => <span key={part.label} className={`h-full ${part.className}`} style={{ width: `${(part.value / Math.max(total, 1)) * 100}%` }} />)}
-  </div>
-}
-
-/** The three numbers that need a person: application health, decisions waiting, and runs that failed. */
-export function SummaryKpis({ total, healthy, attention, urgent, approvals, failedSyncs, hrefs }: SummaryProps) {
-  const other = Math.max(0, total - healthy - attention)
-  const attentionTone = urgent ? "bg-destructive" : "bg-warning"
+export function SummaryKpis({ total, healthy, approvals, failedSyncs, connections, hrefs }: SummaryProps) {
+  const failed = failedSyncs?.failed ?? "–"
+  const reachable = connections.total - connections.problems
+  const entries = [
+    {
+      label: "Applications", value: total, href: hrefs.applications, icon: Layers01Icon, tone: "neutral",
+      note: total ? (
+        <span className="flex w-full min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="flex h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-warning/70">
+            <span className="h-full bg-success" style={{ width: `${100 * healthy / total}%` }} />
+          </span>
+          <span className="shrink-0">{healthy} of {total} healthy</span>
+        </span>
+      ) : "No applications yet",
+    },
+    { label: "Awaiting approval", value: approvals, note: approvals ? "Plans to review" : "Nothing to review", href: hrefs.approvals, icon: Task01Icon, tone: approvals ? "caution" : "neutral" },
+    { label: "Failed syncs", value: failed, note: failedSyncs ? `${failedSyncs.total} run${failedSyncs.total === 1 ? "" : "s"} · ${failedSyncs.label}` : "7 days", href: hrefs.syncs, icon: Alert02Icon, tone: failedSyncs?.failed ? "bad" : "neutral" },
+    {
+      label: "Connections", value: connections.loaded ? (connections.total ? `${reachable}/${connections.total}` : 0) : "–", href: hrefs.connections, icon: Link04Icon,
+      tone: connections.critical ? "bad" : connections.problems ? "caution" : "neutral",
+      note: !connections.loaded ? "Checking…" : !connections.total ? "None yet" : connections.problems ? `${connections.problems} need${connections.problems === 1 ? "s" : ""} attention` : "All reachable",
+    },
+  ] as const
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <KpiLink href={hrefs.applications}>
-        <Kpi.Header><Kpi.Icon tone={attention ? "bad" : total ? "good" : "neutral"}><HugeiconsIcon icon={Layers01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Applications</Kpi.Title></Kpi.Header>
-        <Kpi.Content><Kpi.Value><RollingNumber value={healthy} /><span className="ml-1 text-base font-medium text-muted-foreground">of {total} healthy</span></Kpi.Value></Kpi.Content>
-        <SplitBar total={total} parts={[
-          { value: healthy, className: "bg-success", label: "healthy" },
-          { value: attention, className: attentionTone, label: "need attention" },
-          { value: other, className: "bg-muted-foreground/40", label: "other" },
-        ]} />
-        <Kpi.Footer className={attention ? (urgent ? "text-destructive" : "text-warning-foreground dark:text-warning") : undefined}>
-          {attention ? `${attention} need${attention === 1 ? "s" : ""} attention` : total ? "All healthy" : "No applications yet"}{other ? ` · ${other} other` : ""}
-        </Kpi.Footer>
-      </KpiLink>
-      <KpiLink href={hrefs.approvals}>
-        {/* A decision waiting on a person is yellow, never red. */}
-        <Kpi.Header><Kpi.Icon className={approvals ? "bg-warning/15 text-warning" : undefined}><HugeiconsIcon icon={Task01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Awaiting approval</Kpi.Title></Kpi.Header>
-        <Kpi.Content><Kpi.Value><RollingNumber value={approvals} /></Kpi.Value></Kpi.Content>
-        <Kpi.Footer>{approvals ? `plan${approvals === 1 ? "" : "s"} waiting for review` : "Nothing waiting"}</Kpi.Footer>
-      </KpiLink>
-      <KpiLink href={hrefs.syncs}>
-        <Kpi.Header><Kpi.Icon tone={failedSyncs?.failed ? "bad" : "neutral"}><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Failed syncs, {failedSyncs?.label ?? "last 24 h"}</Kpi.Title></Kpi.Header>
-        <Kpi.Content layout={failedSyncs?.failed ? "inline" : "below"}>
-          <Kpi.Stat className="w-full">
-            <Kpi.Value>{failedSyncs ? <RollingNumber value={failedSyncs.failed} /> : "–"}</Kpi.Value>
-            <Kpi.Footer className="w-full">{failedSyncs ? failedSyncs.total ? `of ${failedSyncs.total} run${failedSyncs.total === 1 ? "" : "s"}` : "No runs" : "Loading…"}</Kpi.Footer>
-          </Kpi.Stat>
-          {failedSyncs && failedSyncs.failed > 0 && failedSyncs.series.length > 1 && <Kpi.Chart data={failedSyncs.series} color="destructive" filled inline height={40} style={{ width: 96 }} aria-hidden="true" />}
-        </Kpi.Content>
-      </KpiLink>
-    </div>
+    <nav aria-label="Workspace status">
+      <Kpi.Group surface className="overflow-hidden p-0 *:px-4 *:first:ps-4 *:last:pe-4 sm:*:px-5 sm:*:first:ps-5 sm:*:last:pe-5 max-lg:grid max-lg:grid-cols-2 max-lg:gap-px max-lg:divide-x-0 max-lg:bg-border max-lg:*:bg-card">
+        {entries.map(({ label, value, note, href, icon, tone }) => (
+          <Kpi key={label} render={<Link href={href} />} className="gap-1.5 py-3.5 outline-none transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+            <Kpi.Header>
+              <Kpi.Icon tone={tone === "caution" ? "neutral" : tone} className={`size-6 rounded-md [&_svg]:size-3.5 ${tone === "caution" ? "bg-warning/15 text-warning" : ""}`}><HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden="true" /></Kpi.Icon>
+              <Kpi.Title>{label}</Kpi.Title>
+            </Kpi.Header>
+            <Kpi.Value className={`text-2xl font-semibold ${tone === "bad" ? "text-destructive" : quiet(value) ?? ""}`}>{value}</Kpi.Value>
+            <Kpi.Footer className="min-w-0 text-xs">{note}</Kpi.Footer>
+          </Kpi>
+        ))}
+      </Kpi.Group>
+    </nav>
   )
 }
 
@@ -138,48 +130,65 @@ export function DeliverySection({ metrics, error, loading, range, onRangeChange,
   const previousRate = previous ? failureRate(previous) : null
   const deployChange = current && previous ? change(current.deployments, previous.deployments) : null
   const restoreChange = current?.restoreSeconds != null && previous?.restoreSeconds != null ? change(current.restoreSeconds, previous.restoreSeconds) : null
+  const emptyPeriod = !!current && !loading && current.deployments + current.failed === 0 && !current.restored
   const pending = <Skeleton className="h-8 w-20 motion-reduce:animate-none" />
   return (
-    <Section title="Delivery" description={description ?? `The last ${days} days compared with the ${days} before.`} action={
+    <Section surface title="Delivery" description={description ?? `The last ${days} days compared with the ${days} before.`} action={
       <Tabs value={range} onValueChange={(value) => { if (value === "7d" || value === "30d") onRangeChange(value) }}>
         <Tabs.List aria-label="Delivery period"><Tabs.Trigger value="7d">7 days</Tabs.Trigger><Tabs.Trigger value="30d">30 days</Tabs.Trigger></Tabs.List>
       </Tabs>
     }>
-      {error ? <p role="status" className="text-sm text-muted-foreground">Delivery measures could not be loaded.</p> : (
-        <div className={`grid gap-3 ${applicationHref ? "lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)]" : "sm:grid-cols-3"}`}>
-          <Kpi surface className="h-full gap-3">
-            <Kpi.Header><Kpi.Icon><HugeiconsIcon icon={Rocket01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Deployments per day</Kpi.Title></Kpi.Header>
-            <Kpi.Content>{loading || !current ? pending : <Kpi.Value>{(current.deployments / days).toFixed(1)}</Kpi.Value>}</Kpi.Content>
-            <Kpi.Footer>{current ? <>{deployChange != null ? <Kpi.Trend value={deployChange} threshold={1} caption={caption} /> : `${current.deployments} in ${days} days`}</> : null}</Kpi.Footer>
-          </Kpi>
-          <Kpi surface className="h-full gap-3">
-            <Kpi.Header><Kpi.Icon tone={rate ? "bad" : "neutral"}><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Failure rate</Kpi.Title></Kpi.Header>
-            <Kpi.Content>{loading || !current ? pending : <Kpi.Value>{rate == null ? "–" : `${(rate * 100).toFixed(rate < 0.1 && rate > 0 ? 1 : 0)}%`}</Kpi.Value>}</Kpi.Content>
-            <Kpi.Footer>{current ? rate != null && previousRate != null
-              ? <Kpi.Trend value={(rate - previousRate) * 100} goodDirection="down" threshold={0.5} format={(value) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)} pts`} caption={caption} />
-              : rate == null ? "No finished runs" : `${current.failed} of ${current.deployments + current.failed} runs failed` : null}</Kpi.Footer>
-          </Kpi>
-          <Kpi surface className="h-full gap-3">
-            <Kpi.Header><Kpi.Icon><HugeiconsIcon icon={Clock01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Time to restore</Kpi.Title></Kpi.Header>
-            <Kpi.Content>{loading || !current ? pending : <Kpi.Value>{current.restoreSeconds == null ? "–" : duration(current.restoreSeconds)}</Kpi.Value>}</Kpi.Content>
-            <Kpi.Footer>{current ? restoreChange != null
-              ? <Kpi.Trend value={restoreChange} goodDirection="down" threshold={5} caption={caption} />
-              : current.restored ? `median of ${current.restored} recover${current.restored === 1 ? "y" : "ies"}` : current.failed ? "No failure fixed yet" : "No failures" : null}</Kpi.Footer>
-          </Kpi>
-          {applicationHref && <Frame>
-            <Frame.Header><Frame.Title as="h3">Most failures</Frame.Title></Frame.Header>
-            <Frame.Panel>
-              {loading || !metrics ? <p role="status" className="px-4 py-4 text-sm text-muted-foreground">Loading…</p>
-                : metrics.failuresByApplication.length ? metrics.failuresByApplication.slice(0, 3).map((item) => (
-                  <LinkRow key={item.applicationId} href={applicationHref(item.applicationId)}>
-                    <Frame.Content>
-                      <Frame.Title as="p">{item.name}</Frame.Title>
-                      <Frame.Description>{item.failed} of {item.total} run{item.total === 1 ? "" : "s"} failed</Frame.Description>
-                    </Frame.Content>
-                  </LinkRow>
-                )) : <p className="px-4 py-4 text-sm text-muted-foreground">No failed runs in the last {days} days.</p>}
-            </Frame.Panel>
-          </Frame>}
+      {error ? <p role="status" className="text-sm text-muted-foreground">Delivery measures could not be loaded.</p> : emptyPeriod ? (
+        <dl className="divide-y">
+          {([
+            ["Successful deployments", current.deployments, previous?.deployments, Rocket01Icon],
+            ["Failed deployments", current.failed, previous?.failed, Alert02Icon],
+            ["Recoveries", current.restored, previous?.restored, Clock01Icon],
+          ] as const).map(([label, value, prior, icon]) => (
+            <div key={String(label)} className="flex items-center gap-3 py-3">
+              <HugeiconsIcon icon={icon} className="size-4 text-muted-foreground" aria-hidden="true" />
+              <dt className="flex-1 text-sm">{String(label)}</dt>
+              <dd className="text-right"><strong className="tabular-nums">{String(value)}</strong>{prior != null && <span className="ml-2 text-xs text-muted-foreground">vs {String(prior)} prior</span>}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className={applicationHref ? "grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]" : ""}>
+          <Kpi.Group className="max-sm:flex-col max-sm:divide-x-0 max-sm:divide-y max-sm:*:px-0 max-sm:*:py-3 max-sm:*:first:pt-0 max-sm:*:last:pb-0">
+            <Kpi className="gap-2">
+              <Kpi.Header><Kpi.Icon className="size-6 rounded-md [&_svg]:size-3.5"><HugeiconsIcon icon={Rocket01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Deployments per day</Kpi.Title></Kpi.Header>
+              <Kpi.Content>{loading || !current ? pending : <Kpi.Value className="font-semibold">{(current.deployments / days).toFixed(1)}</Kpi.Value>}</Kpi.Content>
+              <Kpi.Footer className="text-xs">{current ? <>{deployChange != null ? <Kpi.Trend className="text-xs" value={deployChange} threshold={1} caption={caption} /> : `${current.deployments} in ${days} days`}</> : null}</Kpi.Footer>
+            </Kpi>
+            <Kpi className="gap-2">
+              <Kpi.Header><Kpi.Icon tone={rate ? "bad" : "neutral"} className="size-6 rounded-md [&_svg]:size-3.5"><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Failure rate</Kpi.Title></Kpi.Header>
+              <Kpi.Content>{loading || !current ? pending : <Kpi.Value className={`font-semibold ${rate ? "text-destructive" : ""}`}>{rate == null ? "–" : `${(rate * 100).toFixed(rate < 0.1 && rate > 0 ? 1 : 0)}%`}</Kpi.Value>}</Kpi.Content>
+              <Kpi.Footer className="text-xs">{current ? rate != null && previousRate != null
+                ? <Kpi.Trend className="text-xs" value={(rate - previousRate) * 100} goodDirection="down" threshold={0.5} format={(value) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)} pts`} caption={caption} />
+                : rate == null ? "No finished runs" : `${current.failed} of ${current.deployments + current.failed} runs failed` : null}</Kpi.Footer>
+            </Kpi>
+            <Kpi className="gap-2">
+              <Kpi.Header><Kpi.Icon className="size-6 rounded-md [&_svg]:size-3.5"><HugeiconsIcon icon={Clock01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Time to restore</Kpi.Title></Kpi.Header>
+              <Kpi.Content>{loading || !current ? pending : <Kpi.Value className={`font-semibold ${current.restoreSeconds == null ? "text-muted-foreground" : ""}`}>{current.restoreSeconds == null ? "–" : duration(current.restoreSeconds)}</Kpi.Value>}</Kpi.Content>
+              <Kpi.Footer className="text-xs">{current ? restoreChange != null
+                ? <Kpi.Trend className="text-xs" value={restoreChange} goodDirection="down" threshold={5} caption={caption} />
+                : current.restored ? `median of ${current.restored} recover${current.restored === 1 ? "y" : "ies"}` : current.failed ? "No failure fixed yet" : "No failures" : null}</Kpi.Footer>
+            </Kpi>
+          </Kpi.Group>
+          {applicationHref && <div className="min-w-0 space-y-2 max-lg:border-t max-lg:pt-4 lg:border-s lg:ps-6">
+            <h3 className="text-sm font-medium text-muted-foreground">Most failures</h3>
+            {loading || !metrics ? <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+              : metrics.failuresByApplication.length ? <ul className="-mx-2 space-y-0.5">
+                {metrics.failuresByApplication.slice(0, 3).map((item) => (
+                  <li key={item.applicationId}>
+                    <Link href={applicationHref(item.applicationId)} className="flex items-baseline justify-between gap-3 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
+                      <span className="min-w-0 truncate font-medium">{item.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.failed}/{item.total} failed</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul> : <p className="text-sm text-muted-foreground">No failed runs in the last {days} days.</p>}
+          </div>}
         </div>
       )}
     </Section>

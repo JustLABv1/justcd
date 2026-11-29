@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
@@ -55,6 +55,7 @@ export function ExistingProject({
   onBack,
   onPublished,
   embedded = false,
+  prefix = [],
 }: {
   workspaceId: string
   owner: boolean
@@ -64,6 +65,8 @@ export function ExistingProject({
   onPublished: () => void
   /** Inside the publish wizard: the page owns the header, and "Method" leads the step rail. */
   embedded?: boolean
+  /** Finished steps owned by the publish page (template, method) that lead the rail. */
+  prefix?: { title: string; summary?: ReactNode; onSelect: () => void }[]
 }) {
   const [sources, setSources] = useState<GitSource[]>([])
   const [sourceId, setSourceId] = useState("")
@@ -378,7 +381,7 @@ export function ExistingProject({
         </header>
       </>}
       <fieldset disabled={busy || !draft.ready} className="min-w-0" onChange={() => setPlan(null)}>
-        <PanelWizard step={step} onStepChange={setView} idPrefix="existing" aside={<PublishingDraftNotice draft={draft} needsArchive={false} compact />} prefix={embedded ? [{ title: "Method", summary: "Existing Git project", onSelect: onBack }] : []} notice={error != null ? <ErrorNotice error={error} /> : null} steps={[
+        <PanelWizard step={step} onStepChange={setView} idPrefix="existing" aside={<PublishingDraftNotice draft={draft} needsArchive={false} compact />} prefix={prefix} notice={error != null ? <ErrorNotice error={error} /> : null} steps={[
           { title: "Repository", heading: "Which repository?", description: "Choose the Git repository to inspect and how it should be published.", summary: sources.find((source) => source.id === sourceId)?.name, content: <div className="space-y-5">
         <div className="grid gap-4 md:grid-cols-2">
           <PublishingField

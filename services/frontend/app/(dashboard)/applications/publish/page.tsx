@@ -1,9 +1,8 @@
 "use client"
 
 import { Card } from "@/components/panelui/card"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
 import {
@@ -15,6 +14,7 @@ import {
 } from "@/components/applications/template-catalog"
 import { PublishingFlow } from "@/components/applications/publishing-flow"
 import { ExistingProject } from "@/components/applications/existing-project"
+import { ManualPublish } from "@/components/applications/manual-publish"
 import { PublishingServicesPicker, servicesProblem } from "@/components/applications/publishing-services"
 import type { ServiceSelection } from "@/lib/publishing"
 import { ArchiveUpload } from "@/components/applications/archive-upload"
@@ -44,11 +44,10 @@ import type { ListResponse, Workspace } from "@/lib/types"
 
 export default function PublishApplicationPage() {
   const { limits, error: limitsError } = usePublishingLimits()
-  const router = useRouter()
   const wizard = useWizard(5, "publish")
   const [choice, setChoice] = useState<"profile" | "existing" | "manual" | null>(null)
   const [stepIssue, setStepIssue] = useState("")
-  const [method, setMethod] = useState<"profile" | "existing" | null>(null)
+  const [method, setMethod] = useState<"profile" | "existing" | "manual" | null>(null)
   const [template, setTemplate] = useState<ApplicationTemplate | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workspaceId, setWorkspaceId] = useState("")
@@ -96,7 +95,7 @@ export default function PublishApplicationPage() {
         setTemplate(selected)
       }
       setMethod(
-        data.method === "profile" || data.method === "existing"
+        data.method === "profile" || data.method === "existing" || data.method === "manual"
           ? data.method
           : null
       )
@@ -165,6 +164,27 @@ export default function PublishApplicationPage() {
       active = false
     }
   }, [workspaceId])
+  // A link with ?templateId= (for example the old manual publishing URL) opens that template once,
+  // when no draft already chose one. Later, "Cancel" back to the catalog must not reopen it.
+  const urlTemplateUsed = useRef(false)
+  useEffect(() => {
+    if (!draft.ready || !workspaceId || urlTemplateUsed.current) return
+    urlTemplateUsed.current = true
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get("templateId")
+    if (!id || template) return
+    let active = true
+    api<ListResponse<ApplicationTemplate>>(templatesUrl(workspaceId))
+      .then(({ items }) => {
+        const selected = items.find((item) => item.id === id)
+        if (!active || !selected) return
+        setTemplate(selected)
+        setEntryPoint(selected.entryPoint)
+        if (query.get("method") === "manual") setChoice("manual")
+      })
+      .catch((cause) => { if (active) setError(cause) })
+    return () => { active = false }
+  }, [draft.ready, workspaceId, template])
   async function publish(event: React.FormEvent) {
     event.preventDefault()
     if (!showInvalid(event.currentTarget as HTMLElement)) return
@@ -284,7 +304,6 @@ export default function PublishApplicationPage() {
         />
       </div>
     )
-  const manualURL = `/applications/publish/manual?workspaceId=${encodeURIComponent(workspaceId)}&templateId=${encodeURIComponent(template.id)}`
   const owner = workspace?.role === "owner"
   const mode = choice ?? (choices.length ? "profile" : "existing")
   const options = profile?.services
@@ -305,8 +324,7 @@ export default function PublishApplicationPage() {
   }
   function next() {
     if (wizard.step === 1 && mode !== "profile") {
-      if (mode === "existing") setMethod("existing")
-      else router.push(manualURL)
+      setMethod(mode)
       return
     }
     if (wizard.next(stepProblem)) { setError(null); if (wizard.step === 1) setMethod("profile") }
@@ -318,11 +336,28 @@ export default function PublishApplicationPage() {
         <TemplateGlyph template={template} className="size-11 bg-muted/50" />
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Publish {template.name}</h1>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">Bring your application. JustCD creates the repository, builds it and deploys it with a publishing profile.</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">Bring your application. JustCD creates the repository, builds it and deploys it.</p>
         </div>
         <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
       </header>
   </>
+  // Template and method are the first two steps of every publishing path; either can be changed from the rail.
+  const toCatalog = () => { setMethod(null); setChoice(null); setStepIssue(""); wizard.setStep(1); setTemplate(null) }
+  const templateStep = { title: "Template", summary: template.name, onSelect: toCatalog }
+  const toMethod = (current: "existing" | "manual") => () => { setMethod(null); setChoice(current); wizard.setStep(1) }
+  if (method === "manual")
+    return (
+      <div className="space-y-5 pb-5">
+        {pageHeader}
+        <ManualPublish
+          key={`${workspaceId}-${template.id}`}
+          template={template}
+          workspaceId={workspaceId}
+          onBack={toMethod("manual")}
+          prefix={[templateStep, { title: "Method", summary: "ZIP, manual setup", onSelect: toMethod("manual") }]}
+        />
+      </div>
+    )
   if (method === "existing")
     return (
       <div className="space-y-5 pb-5">
@@ -335,7 +370,8 @@ export default function PublishApplicationPage() {
           template={template}
           profiles={choices}
           onPublished={() => draft.clear()}
-          onBack={() => { setMethod(null); setChoice("existing"); wizard.setStep(1) }}
+          onBack={toMethod("existing")}
+          prefix={[templateStep, { title: "Method", summary: "Existing Git project", onSelect: toMethod("existing") }]}
         />
       </div>
     )
@@ -347,7 +383,7 @@ export default function PublishApplicationPage() {
 
       <form onSubmit={(event) => { if (!wizard.isLast) { event.preventDefault(); next(); return } void publish(event) }} noValidate className="min-w-0">
         <fieldset disabled={busy || !draft.ready} className="min-w-0">
-          <PanelWizard step={wizard.step} onStepChange={(step) => { setStepIssue(""); wizard.setStep(step) }} idPrefix="publish" aside={<PublishingDraftNotice draft={draft} compact />} notice={<>
+          <PanelWizard step={wizard.step} onStepChange={(step) => { setStepIssue(""); wizard.setStep(step) }} idPrefix="publish" prefix={[templateStep]} aside={<PublishingDraftNotice draft={draft} compact />} notice={<>
             {(error ?? limitsError) != null && <ErrorNotice error={error ?? limitsError} />}
             {stepIssue && <p role="alert" className="mb-5 text-sm text-destructive">{stepIssue}</p>}
           </>} steps={((all: PanelWizardStep[]) => mode === "profile" ? all : [all[0], ...(mode === "existing" ? ["Repository", "Setup", "Review"] : ["Application", "Repository", "Build", "Secrets", "Deployment", "Review"]).map((title) => ({ title, content: null }))])([
@@ -487,7 +523,7 @@ export default function PublishApplicationPage() {
           ])} footer={
             <>
               {wizard.step === 1
-                ? <Button type="button" variant="ghost" onClick={() => { setMethod(null); setTemplate(null) }}>Cancel</Button>
+                ? <Button type="button" variant="outline" onClick={toCatalog}>Change template</Button>
                 : <Button type="button" variant="outline" onClick={() => { setStepIssue(""); wizard.back() }}>Back</Button>}
               {wizard.isLast
                 ? <Button key="submit" type="submit" loading={busy} disabled={!file || !archiveValid || !profile || !workspaceId || loading}>{busy ? "Preparing your app…" : "Publish app"}</Button>

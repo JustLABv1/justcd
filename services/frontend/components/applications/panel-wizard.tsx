@@ -86,7 +86,10 @@ export function PanelKustomizeOptions({ namespaceOverride, onNamespaceOverrideCh
 }
 
 export type PanelWizardStep = {
+  /** Short name in the rail. */
   title: string
+  /** The question the card asks, when it reads better than the rail name. */
+  heading?: string
   description?: ReactNode
   /** What was chosen, shown under the step in the rail once it is done. */
   summary?: ReactNode
@@ -97,14 +100,40 @@ export type PanelWizardStep = {
  * The step rail beside one Card per step. Every step page stays mounted (hidden) so all fields stay in
  * one <form>. The rail doubles as a running summary: a finished step shows what was chosen under it.
  */
-export function PanelWizard({ step, onStepChange, idPrefix, steps, footer, notice }: { step: number; onStepChange: (step: number) => void; idPrefix: string; steps: PanelWizardStep[]; footer: ReactNode; /** An error for the current step, shown inside its card above the fields. */ notice?: ReactNode }) {
+export function PanelWizard({ step, onStepChange, idPrefix, steps, footer, notice, prefix = [], aside }: {
+  step: number
+  onStepChange: (step: number) => void
+  idPrefix: string
+  steps: PanelWizardStep[]
+  footer: ReactNode
+  /** An error for the current step, shown inside its card above the fields. */
+  notice?: ReactNode
+  /**
+   * Finished steps that belong to the same task but are owned by the page around this wizard, such as
+   * the publishing method. They lead the rail and number the steps, and pressing one returns to it.
+   */
+  prefix?: { title: string; summary?: ReactNode; onSelect: () => void }[]
+  /** Quiet status for the whole task, such as the draft state: under the rail, or under the card on phones. */
+  aside?: ReactNode
+}) {
   const current = steps[step - 1]
+  const offset = prefix.length
+  const total = offset + steps.length
   return (
     <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[220px_minmax(0,720px)] lg:gap-10">
       <nav aria-label="Creation steps" className="hidden lg:sticky lg:top-6 lg:block">
-        <Steps orientation="vertical" value={step} onValueChange={onStepChange}>
+        <Steps orientation="vertical" value={offset + step} onValueChange={(value) => value <= offset ? prefix[value - 1]?.onSelect() : onStepChange(value - offset)}>
+          {prefix.map((item, index) => (
+            <Steps.Item key={`prefix-${item.title}`} step={index + 1} completed>
+              <Steps.Trigger type="button">
+                <Steps.Indicator />
+                <Steps.Title>{item.title}</Steps.Title>
+                {item.summary ? <Steps.Description className="truncate text-xs">{item.summary}</Steps.Description> : null}
+              </Steps.Trigger>
+            </Steps.Item>
+          ))}
           {steps.map((item, index) => (
-            <Steps.Item key={item.title} step={index + 1} completed={index + 1 < step}>
+            <Steps.Item key={item.title} step={offset + index + 1} completed={index + 1 < step}>
               <Steps.Trigger type="button">
                 <Steps.Indicator />
                 <Steps.Title>{item.title}</Steps.Title>
@@ -113,15 +142,16 @@ export function PanelWizard({ step, onStepChange, idPrefix, steps, footer, notic
             </Steps.Item>
           ))}
         </Steps>
+        {aside && <div className="mt-8 border-t pt-4">{aside}</div>}
       </nav>
 
       <Card className="min-w-0">
         <Card.Header>
-          <p className="text-xs font-medium text-muted-foreground">Step {step} of {steps.length}</p>
-          <Card.Title as="h2">{current.title}</Card.Title>
+          <p className="text-xs font-medium text-muted-foreground">Step {offset + step} of {total}</p>
+          <Card.Title as="h2">{current.heading ?? current.title}</Card.Title>
           {current.description && <Card.Description>{current.description}</Card.Description>}
           <div aria-hidden="true" className="col-span-full mt-3 flex gap-1 lg:hidden">
-            {steps.map((item, index) => <span key={item.title} className={`h-1 flex-1 rounded-full ${index < step ? "bg-primary" : "bg-muted"}`} />)}
+            {Array.from({ length: total }, (_, index) => <span key={index} className={`h-1 flex-1 rounded-full ${index < offset + step ? "bg-primary" : "bg-muted"}`} />)}
           </div>
         </Card.Header>
         <Card.Content>
@@ -132,6 +162,7 @@ export function PanelWizard({ step, onStepChange, idPrefix, steps, footer, notic
         </Card.Content>
         <Card.Footer variant="panel" className="justify-between">{footer}</Card.Footer>
       </Card>
+      {aside && <div className="lg:hidden">{aside}</div>}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { Section } from "@/components/section"
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Card } from "@/components/panelui/card"
 import { Alert } from "@/components/panelui/alert"
 import { Button } from "@/components/panelui/button"
@@ -15,13 +16,12 @@ import { Textarea } from "@/components/panelui/textarea"
 import { PageHeading } from "@/components/ui-kit"
 import {
   SummaryList,
-  Wizard,
-  WizardFooter,
   useWizard,
 } from "@/components/applications/wizard"
+import { PanelWizard } from "@/components/applications/panel-wizard"
 import { ErrorNotice } from "@/components/workspace-ui"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
 import {
   TemplateCatalog,
   TemplateGlyph,
@@ -126,6 +126,9 @@ export default function PublishApplicationPage() {
   const { limits, error: limitsError } = usePublishingLimits()
   const [selectedTemplate, setSelectedTemplate] =
     useState<ApplicationTemplate | null>(null)
+  const router = useRouter()
+  // The method is step 1 of the same publishing task; it lives on the template's publish page.
+  const backToMethod = () => router.push(`/applications/publish?workspaceId=${encodeURIComponent(workspaceId)}&templateId=${encodeURIComponent(selectedTemplate?.id ?? "")}&method=manual`)
   const wizard = useWizard(6, "publish-app")
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workspaceId, setWorkspaceId] = useState("")
@@ -389,7 +392,7 @@ export default function PublishApplicationPage() {
                 },
               ]}
             />
-            <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+            <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
               The build commits the immutable image digest into
               deploy/application.yaml. JustCD will discover that revision.
               Review and apply the plan to make the app available. Before the
@@ -430,38 +433,23 @@ export default function PublishApplicationPage() {
 
   return (
     <div className="space-y-4 pb-4">
-      <Button
-        type="button"
-        variant="ghost"
-        className="-ml-3 gap-2 text-muted-foreground"
-        disabled={busy}
-        onClick={() => setSelectedTemplate(null)}
-      >
-        <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.8} />
-        All templates
-      </Button>
       <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <TemplateGlyph
           template={selectedTemplate}
           className="size-11 bg-muted/50"
         />
         <div className="min-w-0 space-y-1">
-          <h1 className="text-xl font-medium tracking-tight">
-            {selectedTemplate.name}
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Publish {selectedTemplate.name}
           </h1>
           <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-            {selectedTemplate.description}
+            Bring your application. JustCD creates the repository, builds it and deploys it with the settings you choose here.
           </p>
         </div>
         <div className="ml-auto">
           <WorkspaceNote name={workspaces.find((item) => item.id === workspaceId)?.name} />
         </div>
       </header>
-      <div ref={errorRef} tabIndex={-1}>
-        {(error ?? limitsError) != null && (
-          <ErrorNotice error={error ?? limitsError} />
-        )}
-      </div>
       {!loading && !workspaces.length && (
         <p className="mb-5 text-sm text-muted-foreground">
           A workspace owner must set up publishing. Ask your workspace owner to
@@ -475,21 +463,31 @@ export default function PublishApplicationPage() {
           }
           className="min-w-0 space-y-5"
         >
-          <Wizard
+          <PanelWizard
             step={wizard.step}
             onStepChange={(step) => {
               if (!busy) wizard.setStep(step)
             }}
+            footer={<>
+              {wizard.step === 1
+                ? <Button type="button" variant="outline" onClick={backToMethod}>Back</Button>
+                : <Button type="button" variant="outline" onClick={wizard.back}>Back</Button>}
+              {wizard.isLast
+                ? <Button key="submit" type="submit" loading={busy} disabled={!acknowledged}>{busy ? "Creating repository and pipeline…" : "Create and build app"}</Button>
+                : <Button key="next" type="button" onClick={(event) => { event.preventDefault(); setError(null); wizard.next(checkStep) }}>Continue to {["Application", "Repository", "Build", "Secrets", "Deployment", "Review"][wizard.step]}</Button>}
+            </>}
             idPrefix="publish-app"
+            aside={<PublishingDraftNotice draft={draft} compact />}
+            prefix={[{ title: "Method", summary: "ZIP, manual setup", onSelect: backToMethod }]}
+            notice={<div ref={errorRef} tabIndex={-1}>{(error ?? limitsError) != null && <ErrorNotice error={error ?? limitsError} />}</div>}
             steps={[
               {
                 title: "Application",
+                summary: config.name || undefined,
+                heading: "Bring your application",
+                description: "Upload the contents of your project directory, with dependency files at the archive root.",
                 content: (
-                  <Section
-                    surface
-                    title="Bring your application"
-                    description="Upload the contents of your project directory, with dependency files at the archive root."
-                  >
+                  <>
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       {textField(
                         "name",
@@ -533,7 +531,7 @@ export default function PublishApplicationPage() {
                       <FormField
                         label="Application ZIP"
                         htmlFor="publish-archive"
-                        className="md:col-span-2 lg:col-span-3"
+                        className="md:col-span-2"
                         hint={
                           limits
                             ? `Maximum ${publishingSize(limits.archiveBytes)} compressed, ${publishingSize(limits.expandedBytes)} expanded, 1500 archive entries. Remove credentials, .env files, local Git history and session files.`
@@ -558,18 +556,16 @@ export default function PublishApplicationPage() {
                         />
                       </FormField>
                     </div>
-                  </Section>
+                  </>
                 ),
               },
               {
                 title: "Repository",
+                heading: "Where should the Git repository live?",
+                description: "JustCD creates a private project in your GitLab group. Existing unrelated repositories are never overwritten.",
                 content: (
-                  <Section
-                    surface
-                    title="Where should the Git repository live?"
-                    description="JustCD creates a private project in your GitLab group. Existing unrelated repositories are never overwritten."
-                  >
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  <>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <FormField label="GitLab URL" htmlFor="publish-gitlab">
                         <Input
                           id="publish-gitlab"
@@ -626,7 +622,7 @@ export default function PublishApplicationPage() {
                           }
                         />
                       </FormField>
-                      <Alert tone="info" variant="plain" className="md:col-span-2 lg:col-span-3"><Alert.Icon /><Alert.Description>
+                      <Alert tone="info" variant="plain" className="md:col-span-2"><Alert.Icon /><Alert.Description>
                         JustCD retains the API token encrypted to update
                         deployment manifests after builds. It must permit Git
                         repository writes to the protected main branch. GitLab
@@ -634,18 +630,16 @@ export default function PublishApplicationPage() {
                         is the publishing branch.
                       </Alert.Description></Alert>
                     </div>
-                  </Section>
+                  </>
                 ),
               },
               {
                 title: "Build",
+                heading: "How should the app be built?",
+                description: "Your platform team supplies approved image references. JustCD generates the Dockerfile and GitLab pipeline.",
                 content: (
-                  <Section
-                    surface
-                    title="How should the app be built?"
-                    description="Your platform team supplies approved image references. JustCD generates the Dockerfile and GitLab pipeline."
-                  >
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  <>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       {config.runtime !== "static" &&
                         textField(
                           "baseImage",
@@ -746,7 +740,7 @@ export default function PublishApplicationPage() {
                           className="font-mono text-xs"
                         />
                       </FormField>
-                      <div className="md:col-span-2 lg:col-span-3">
+                      <div className="md:col-span-2">
                         <PackageSourcesCard
                           sources={config.packageSources}
                           policy={config.packagePolicy}
@@ -762,7 +756,7 @@ export default function PublishApplicationPage() {
                           credentialsNote="Builds use these mirrors. The token is stored as a masked, protected CI variable in the new GitLab project; JustCD does not keep it."
                         />
                       </div>
-                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                         {config.runtime === "static" ? (
                           "Your website files are copied directly into the approved webserver image. No dependencies are installed and no build command is run."
                         ) : (
@@ -776,23 +770,21 @@ export default function PublishApplicationPage() {
                         )}
                       </p>
                     </div>
-                  </Section>
+                  </>
                 ),
               },
               {
                 title: "Secrets",
+                heading: "Where should build secrets come from?",
+                description: "Registry credentials are used by CI to push images. They are never committed to Git or included in the application image.",
                 content: (
                   <>
-                  <Section
-                    surface
-                    title="Where should build secrets come from?"
-                    description="Registry credentials are used by CI to push images. They are never committed to Git or included in the application image."
-                  >
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  <>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <FormField
                         label="Secret storage"
                         htmlFor="publish-secret-mode"
-                        className="md:col-span-2 lg:col-span-3"
+                        className="md:col-span-2"
                       >
                         <FormSelect
                           id="publish-secret-mode"
@@ -848,7 +840,7 @@ export default function PublishApplicationPage() {
                               }
                             />
                           </FormField>
-                          <Alert tone="info" variant="plain" className="md:col-span-2 lg:col-span-3"><Alert.Icon /><Alert.Description>
+                          <Alert tone="info" variant="plain" className="md:col-span-2"><Alert.Icon /><Alert.Description>
                             JustCD sends REGISTRY_USER and REGISTRY_PASSWORD
                             through the GitLab API. GitLab stores the values;
                             JustCD does not retain them.
@@ -875,7 +867,7 @@ export default function PublishApplicationPage() {
                             true,
                             "secret/data/analytics/registry"
                           )}
-                          <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                          <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                             This workflow references an existing Vault secret.
                             It does not create Vault policies or upload secret
                             values into Vault.
@@ -883,7 +875,7 @@ export default function PublishApplicationPage() {
                         </>
                       )}
                     </div>
-                  </Section>
+                  </>
                   <PublishingServicesEditor value={config.services ?? ""} onChange={services => patch({ services })} />
                   <p className="text-xs text-muted-foreground">Every service configured here is included for this application. Use approved publishing profiles to offer end users optional services.</p>
                   </>
@@ -891,14 +883,13 @@ export default function PublishApplicationPage() {
               },
               {
                 title: "Deployment",
+                summary: config.namespace || undefined,
+                heading: "Where should the app run?",
+                description: "Choose an existing workspace namespace or create one through the deployment flow. Cluster credentials remain managed by JustCD.",
                 content: (
-                  <Section
-                    surface
-                    title="Where should the app run?"
-                    description="Choose an existing workspace namespace or create one through the deployment flow. Cluster credentials remain managed by JustCD."
-                  >
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                      <div className="md:col-span-2 lg:col-span-3">
+                  <>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="md:col-span-2">
                         <PublishingCheckbox
                           id="publish-create-namespace"
                           checked={!!config.createNamespace}
@@ -957,7 +948,7 @@ export default function PublishApplicationPage() {
                         )}
                       </FormField>
                       {!bindings.length && !config.createNamespace && (
-                        <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                        <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                           Configure namespace access in workspace Connections
                           before publishing.
                         </p>
@@ -1050,28 +1041,26 @@ export default function PublishApplicationPage() {
                         />
                       </FormField>
                       {!config.host && (
-                        <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                        <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                           Route or Ingress settings apply once an application
                           hostname is set.
                         </p>
                       )}
-                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                         Deployment starts in manual mode. After the build
                         succeeds, review and apply the plan under your workspace
                         approval policy.
                       </p>
                     </div>
-                  </Section>
+                  </>
                 ),
               },
               {
                 title: "Review",
+                heading: "Ready to create your application?",
+                description: "Review the destinations and actions before JustCD writes to GitLab.",
                 content: (
-                  <Section
-                    surface
-                    title="Ready to create your application?"
-                    description="Review the destinations and actions before JustCD writes to GitLab."
-                  >
+                  <>
                     <div className="space-y-5">
                       <SummaryList
                         items={[
@@ -1121,41 +1110,18 @@ export default function PublishApplicationPage() {
                         title="Create the repository and start the build"
                         description="JustCD will upload this source to a private GitLab project, configure CI, register the application, and start its pipeline. I have removed credentials from the source and reviewed the access settings."
                       />
-                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2 lg:col-span-3">
+                      <p className="self-start text-sm leading-6 text-muted-foreground md:col-span-2">
                         If setup fails, the private repository is retained.
                         Retry the same archive and settings to resume. For
                         updates, choose Upload new version on the application
                         page. Each upload replaces the complete source snapshot.
                       </p>
                     </div>
-                  </Section>
+                  </>
                 ),
               },
             ]}
           />
-          <div className="space-y-5">
-            <PublishingDraftNotice draft={draft} />
-            <div>
-            <WizardFooter
-              step={wizard.step}
-              isLast={wizard.isLast}
-              onBack={wizard.back}
-              onNext={() => {
-                setError(null)
-                wizard.next(checkStep)
-              }}
-              submit={
-                <Button
-                  type="submit"
-                  loading={busy}
-                  disabled={!acknowledged}
-                >
-                  {busy ? "Creating repository and pipeline…" : "Create and build app"}
-                </Button>
-              }
-            />
-            </div>
-          </div>
           {busy && (
             <p role="status" className="text-sm text-muted-foreground">
               Creating the private project, configuring secrets, uploading

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon, LinkSquare02Icon, Settings02Icon } from "@hugeicons/core-free-icons"
 import {
   TemplateCatalog,
   TemplateGlyph,
@@ -23,7 +23,7 @@ import {
 } from "@/components/applications/publishing-fields"
 import { Button } from "@/components/panelui/button"
 import { Input } from "@/components/panelui/input"
-import { PanelSelect, PanelWizard, ReviewGroup } from "@/components/applications/panel-wizard"
+import { PanelSelect, PanelWizard, ReviewGroup, type PanelWizardStep } from "@/components/applications/panel-wizard"
 import { ChoiceCards } from "@/components/panelui/choice-cards"
 import { Disclosure } from "@/components/ui/collapsible"
 import { ErrorNotice } from "@/components/workspace-ui"
@@ -100,6 +100,8 @@ export default function PublishApplicationPage() {
           ? data.method
           : null
       )
+      // Coming back from the manual setup (its "Method" step) keeps that method selected.
+      if (new URLSearchParams(window.location.search).get("method") === "manual") setChoice("manual")
       setServiceSelection(data.serviceSelection)
       setProfileId(data.profileId)
       setName(data.name)
@@ -283,19 +285,6 @@ export default function PublishApplicationPage() {
       </div>
     )
   const manualURL = `/applications/publish/manual?workspaceId=${encodeURIComponent(workspaceId)}&templateId=${encodeURIComponent(template.id)}`
-  if (method === "existing")
-    return (
-      <ExistingProject
-        key={`${workspaceId}-${template.id}`}
-        workspaceId={workspaceId}
-        owner={workspace?.role === "owner"}
-        template={template}
-        profiles={choices}
-        onPublished={() => draft.clear()}
-        onBack={() => setMethod(null)}
-      />
-    )
-
   const owner = workspace?.role === "owner"
   const mode = choice ?? (choices.length ? "profile" : "existing")
   const options = profile?.services
@@ -323,12 +312,8 @@ export default function PublishApplicationPage() {
     if (wizard.next(stepProblem)) { setError(null); if (wizard.step === 1) setMethod("profile") }
   }
 
-  return (
-    <div className="space-y-5 pb-5">
-      <Button type="button" variant="ghost" disabled={busy} className="-ml-3 gap-2 text-muted-foreground" onClick={() => { setMethod(null); setTemplate(null) }}>
-        <HugeiconsIcon icon={ArrowLeft01Icon} />
-        All templates
-      </Button>
+  // One page for every method: the header stays, "Method" stays step 1, and only the steps after it change.
+  const pageHeader = <>
       <header className="flex items-start gap-4">
         <TemplateGlyph template={template} className="size-11 bg-muted/50" />
         <div>
@@ -337,14 +322,35 @@ export default function PublishApplicationPage() {
         </div>
         <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
       </header>
+  </>
+  if (method === "existing")
+    return (
+      <div className="space-y-5 pb-5">
+        {pageHeader}
+        <ExistingProject
+          key={`${workspaceId}-${template.id}`}
+          embedded
+          workspaceId={workspaceId}
+          owner={owner}
+          template={template}
+          profiles={choices}
+          onPublished={() => draft.clear()}
+          onBack={() => { setMethod(null); setChoice("existing"); wizard.setStep(1) }}
+        />
+      </div>
+    )
+
+  return (
+    <div className="space-y-5 pb-5">
+      {pageHeader}
       {!workspaces.length && <p className="text-sm text-muted-foreground">Publishing requires the owner or deployer role in a workspace. Ask your administrator for access.</p>}
 
       <form onSubmit={(event) => { if (!wizard.isLast) { event.preventDefault(); next(); return } void publish(event) }} noValidate className="min-w-0">
         <fieldset disabled={busy || !draft.ready} className="min-w-0">
-          <PanelWizard step={wizard.step} onStepChange={(step) => { setStepIssue(""); wizard.setStep(step) }} idPrefix="publish" notice={<>
+          <PanelWizard step={wizard.step} onStepChange={(step) => { setStepIssue(""); wizard.setStep(step) }} idPrefix="publish" aside={<PublishingDraftNotice draft={draft} compact />} notice={<>
             {(error ?? limitsError) != null && <ErrorNotice error={error ?? limitsError} />}
             {stepIssue && <p role="alert" className="mb-5 text-sm text-destructive">{stepIssue}</p>}
-          </>} steps={[
+          </>} steps={((all: PanelWizardStep[]) => mode === "profile" ? all : [all[0], ...(mode === "existing" ? ["Repository", "Setup", "Review"] : ["Application", "Repository", "Build", "Secrets", "Deployment", "Review"]).map((title) => ({ title, content: null }))])([
             { title: "Method", description: "How your code gets to JustCD.", summary: mode === "profile" ? "ZIP with a profile" : mode === "existing" ? "Existing Git project" : "ZIP, manual setup", content: <div className="space-y-4">
               <ChoiceCards columns={1} aria-label="Publishing method" value={mode} onValueChange={(next) => { if (next === "profile" || next === "existing" || next === "manual") { setChoice(next); setStepIssue("") } }}>
                 <ChoiceCards.Item value="profile" disabled={!choices.length && !loading}>
@@ -476,9 +482,9 @@ export default function PublishApplicationPage() {
                   {profile.hostSuffix ? <>Your app will be at <span className="font-mono text-foreground">https://{name || "application-name"}.{profile.hostSuffix}</span>.</> : "This destination provides internal Service access."}
                 </p>
               </section>}
-              <div className="border-t pt-4"><PublishingDraftNotice draft={draft} inline note={busy ? "Creating the repository, configuring the build and starting CI…" : "Your administrator’s settings and credentials are applied securely."} /></div>
+              {busy && <p role="status" className="text-sm text-muted-foreground">Creating the repository, configuring the build and starting CI…</p>}
             </div> },
-          ]} footer={
+          ])} footer={
             <>
               {wizard.step === 1
                 ? <Button type="button" variant="ghost" onClick={() => { setMethod(null); setTemplate(null) }}>Cancel</Button>

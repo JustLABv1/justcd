@@ -229,8 +229,11 @@ with the heading on the canvas; rows in one Card; records as a stack of Cards;
 on the canvas, inspector for detail. Fullscreen targets the Workbench only. On phones, resource navigation opens in a Dialog;
 do not force a desktop sidebar to remain beside the canvas.
 
-**Wizard** (New application, Publish): `Steps`; each step is a `Section surface` (one Card: title and
-description in its header, `Field`s in its content), so the step is a visible block. Selectable option
+**Wizard** (New application, Publish): `Steps` in a rail beside one Card per step (`PanelWizard`).
+The Card header holds "Step n of m", title and description; errors for the step sit at the top of its
+content; Back (Cancel on step 1) and Continue sit in its panel footer. A finished step shows what was
+chosen under its name in the rail. A choice between two to four modes (renderer, sync policy) is
+`ChoiceCards`, not a Select. Review groups the values by step, each group with an Edit back to it. Selectable option
 cards inside it (package sources, optional services) are allowed;
 Back and Next at the bottom. Use `WizardSteps` for application/group flows so labels retain readable
 widths on phones and the current step scrolls into view within the step rail.

@@ -113,9 +113,9 @@ export function ApplicationNotificationSettings({
         title="Notifications"
         description="Set this application's destinations, events and severity independently of workspace defaults."
       >
-        <div className="space-y-3">
+        <div>
           {data?.managedByGit && (
-            <Alert variant="inline"
+            <div className="border-b px-5 py-4"><Alert variant="inline"
               tone="info"
               role="note"
               aria-labelledby="notification-git-title"
@@ -130,7 +130,7 @@ export function ApplicationNotificationSettings({
                 <code className="font-mono text-xs">justcd.yaml</code> and
                 commit the change.
               </Alert.Description>
-            </Alert>
+            </Alert></div>
           )}
           <SettingsGroup>
             <SettingsRow
@@ -186,13 +186,13 @@ export function ApplicationNotificationSettings({
             />
           </SettingsGroup>
           {missing.length > 0 && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="border-t px-5 py-4 text-sm text-muted-foreground">
               A selected destination was deleted. Update its routing to choose a
               replacement.
             </p>
           )}
           {error && !open && (
-            <div role="alert" className="text-sm text-destructive">
+            <div role="alert" className="border-t px-5 py-4 text-sm text-destructive">
               {error}
               <Button variant="ghost" onClick={() => setRetry((v) => v + 1)}>
                 Retry
@@ -200,7 +200,7 @@ export function ApplicationNotificationSettings({
             </div>
           )}
           {notice && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="border-t px-5 py-4 text-sm text-muted-foreground">
               {notice}
             </p>
           )}

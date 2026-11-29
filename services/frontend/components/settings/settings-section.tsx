@@ -26,7 +26,7 @@ function SettingsSurface({ title, description, action, children, className = "",
 }
 
 export function SettingsSection({ title, description, action, children, className = "" }: { title: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return <Section title={title} description={description} action={action} className={className}><InSettingsCard.Provider value><div className="border-y [&>div>div]:px-0">{children}</div></InSettingsCard.Provider></Section>
+  return <SettingsSurface title={title} description={description} action={action} className={className}>{children}</SettingsSurface>
 }
 
 /** Rows divided by hairlines. Inside a section it is just the rows; on its own it gets a Card. */

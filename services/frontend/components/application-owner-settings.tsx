@@ -108,46 +108,40 @@ export function ApplicationOwnerSettings({ applicationId, workspaceId, onChanged
       description="Owners are responsible for this application. Approval rules can let them approve or require their approval, and their applications come first on the overview."
       action={data?.canManage && !repository ? <Button variant="outline" size="sm" onClick={edit} disabled={Boolean(busy)}>Edit owners</Button> : undefined}
     >
-      <div className="space-y-3">
-        {repository && <Alert variant="inline" tone="info" role="note">
-          <Alert.Icon />
-          <Alert.Title>Defined in justcd.yaml</Alert.Title>
-          <Alert.Description>
-            Owners are read-only here. Edit <code className="font-mono text-xs">spec.owners</code> in <code className="font-mono text-xs">justcd.yaml</code>. Each change waits for a workspace owner or a current owner to approve it.
-          </Alert.Description>
-        </Alert>}
+      <SettingsGroup>
+        {pending && proposal && <div className="px-5 py-4">
+          <Alert variant="inline" tone="warning" role="alert" aria-labelledby="owner-proposal-title">
+            <Alert.Icon />
+            <Alert.Title id="owner-proposal-title">justcd.yaml proposes new owners</Alert.Title>
+            <Alert.Description>
+              {proposal.owners.length ? proposal.owners.map(ownerName).join(", ") : "No owners"}
+              {proposal.configurationCommit && <> · commit <span className="font-mono text-xs">{proposal.configurationCommit.slice(0, 12)}</span></>}
+              {!data?.canManage && " · A workspace owner or a current owner must decide."}
+            </Alert.Description>
+            {data?.canManage && <Alert.Actions>
+              <Button size="sm" variant="outline" loading={busy === "reject"} disabled={Boolean(busy)} onClick={() => void decide(false)}>Keep current owners</Button>
+              <Button size="sm" loading={busy === "approve"} disabled={Boolean(busy)} onClick={() => void decide(true)}>Apply owners</Button>
+            </Alert.Actions>}
+          </Alert>
+        </div>}
 
-        {pending && proposal && <Alert tone="warning" role="alert" aria-labelledby="owner-proposal-title">
-          <Alert.Icon />
-          <Alert.Title id="owner-proposal-title">justcd.yaml proposes new owners</Alert.Title>
-          <Alert.Description>
-            {proposal.owners.length ? proposal.owners.map(ownerName).join(", ") : "No owners"}
-            {proposal.configurationCommit && <> · commit <span className="font-mono text-xs">{proposal.configurationCommit.slice(0, 12)}</span></>}
-            {!data?.canManage && " · A workspace owner or a current owner must decide."}
-          </Alert.Description>
-          {data?.canManage && <Alert.Actions>
-            <Button size="sm" variant="outline" loading={busy === "reject"} disabled={Boolean(busy)} onClick={() => void decide(false)}>Keep current owners</Button>
-            <Button size="sm" loading={busy === "approve"} disabled={Boolean(busy)} onClick={() => void decide(true)}>Apply owners</Button>
-          </Alert.Actions>}
-        </Alert>}
-
-        {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+        {error ? <div role="alert" className="flex flex-wrap items-center gap-2 px-5 py-4 text-sm text-destructive">
           {error}
           <Button variant="ghost" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry</Button>
-        </div> : !data ? <p role="status" className="text-sm text-muted-foreground">Loading owners…</p> : <SettingsGroup>
-          {data.owners.length ? data.owners.map((owner) => <OwnerRow key={owner.id} owner={owner} />) : <SettingsRow
-            label="No owners yet"
-            description={repository ? "Owners appear here once a proposal from justcd.yaml is applied." : "Without owners, owner approval rules fall back to workspace owners."}
-          />}
-        </SettingsGroup>}
+        </div> : !data ? <p role="status" className="px-5 py-4 text-sm text-muted-foreground">Loading owners…</p>
+          : data.owners.length ? data.owners.map((owner) => <OwnerRow key={owner.id} owner={owner} />)
+          : <SettingsRow label="No owners yet" description={repository ? "Owners appear here once a proposal from justcd.yaml is applied." : "Without owners, owner approval rules fall back to workspace owners."} />}
 
-        {data && data.unresolved.length > 0 && <p role="status" className="text-sm text-muted-foreground">
+        {repository && <p className="px-5 py-4 text-sm text-muted-foreground">
+          Defined in <code className="font-mono text-xs">justcd.yaml</code> and read-only here. Edit <code className="font-mono text-xs">spec.owners</code>; each change waits for a workspace owner or a current owner to approve it.
+        </p>}
+        {data && data.unresolved.length > 0 && <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
           Not matched to an active workspace member: {data.unresolved.join(", ")}. Use a member’s email address or user ID.
         </p>}
-        {proposal?.status === "rejected" && <p className="text-sm text-muted-foreground">
+        {proposal?.status === "rejected" && <p className="px-5 py-4 text-sm text-muted-foreground">
           The owners proposed in commit <span className="font-mono text-xs">{proposal.configurationCommit.slice(0, 12)}</span> were rejected. Change <code className="font-mono text-xs">spec.owners</code> to propose again.
         </p>}
-      </div>
+      </SettingsGroup>
     </SettingsSection>
 
     <AppDialog open={open} onOpenChange={setOpen} busy={busy === "save"} title="Edit owners" description="Choose active workspace members. Ownership does not change workspace roles. Current plans become stale.">

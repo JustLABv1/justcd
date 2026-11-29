@@ -35,7 +35,7 @@ func TestApprovedAutoSyncEligibility(t *testing.T) {
 			if tc.changePlan != nil {
 				tc.changePlan(&plan)
 			}
-			if got := shouldAutoApplyApprovedPlan(app, plan, tc.approvals); got != tc.want {
+			if got := shouldAutoApplyApprovedPlan(app, plan, core.ApprovalTally{Total: tc.approvals}); got != tc.want {
 				t.Fatalf("automatic queue=%v, want %v", got, tc.want)
 			}
 		})

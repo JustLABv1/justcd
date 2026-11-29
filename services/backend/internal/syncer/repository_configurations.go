@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/justlab/justcd/services/backend/internal/core"
@@ -175,6 +177,14 @@ func (s *Service) ResolveRepositoryDefinition(ctx context.Context, repository st
 		CreateNamespaces: definition.Spec.Destination.CreateNamespaces, ClusterID: clusterID, Namespaces: []store.NamespaceBinding{binding}, SyncPolicy: definition.Spec.SyncPolicy, PollSeconds: definition.Spec.PollSeconds, RetryPolicy: store.DefaultRetryPolicy(),
 		RepositoryDeploymentSchedule: definition.Spec.DeploymentSchedule, RepositoryEnvironment: environmentOverride(definition.Spec.Environment), RepositoryHealthGate: definition.Spec.HealthGate, RepositoryPullRequests: definition.Spec.PullRequests, RepositoryConfigurationID: repository.ID, ConfigurationPath: definition.File, ConfigurationHash: definition.Hash,
 	}
+	app.RepositoryApprovalPolicy = definition.Spec.Approvals
+	if definition.Spec.Owners != nil {
+		owners, err := s.resolveRepositoryOwners(ctx, repository.WorkspaceID, *definition.Spec.Owners)
+		if err != nil {
+			return store.Application{}, fmt.Errorf("%s: owners: %w", definition.File, err)
+		}
+		app.RepositoryOwners = &owners
+	}
 	if n := definition.Spec.Notifications; n != nil {
 		policy := store.ApplicationNotificationPolicy{Mode: n.Mode, DestinationIDs: []string{}, Events: n.Events, MinimumSeverity: n.MinimumSeverity}
 		if n.Mode == "custom" {
@@ -211,6 +221,36 @@ func (s *Service) ResolveRepositoryDefinition(ctx context.Context, repository st
 		}
 	}
 	return app, nil
+}
+
+// resolveRepositoryOwners matches justcd.yaml owner references against active
+// workspace members. A reference that matches nobody is reported, not fatal:
+// a person leaving must not stop deployments of the whole repository.
+func (s *Service) resolveRepositoryOwners(ctx context.Context, workspaceID string, references []string) (store.RepositoryOwners, error) {
+	members, err := s.Store.ListWorkspaceMembers(ctx, workspaceID)
+	if err != nil {
+		return store.RepositoryOwners{}, err
+	}
+	out := store.RepositoryOwners{UserIDs: []string{}, Unresolved: []string{}}
+	for _, reference := range references {
+		key := strings.ToLower(strings.TrimSpace(reference))
+		matched := ""
+		for _, member := range members {
+			id, _ := member["id"].(string)
+			email, _ := member["email"].(string)
+			disabled, _ := member["disabled"].(bool)
+			if !disabled && (strings.ToLower(id) == key || strings.ToLower(email) == key) {
+				matched = id
+				break
+			}
+		}
+		if matched == "" {
+			out.Unresolved = append(out.Unresolved, strings.TrimSpace(reference))
+		} else if !slices.Contains(out.UserIDs, matched) {
+			out.UserIDs = append(out.UserIDs, matched)
+		}
+	}
+	return out, nil
 }
 
 func environmentOverride(e *store.ApplicationEnvironment) store.ApplicationEnvironment {

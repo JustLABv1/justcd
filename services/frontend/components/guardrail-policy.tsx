@@ -8,9 +8,9 @@ import { Checkbox } from "@/components/panelui/checkbox"
 import { FormSelect } from "@/components/form-select"
 import { Input } from "@/components/panelui/input"
 import { Disclosure } from "@/components/ui/collapsible"
-import { FormField } from "@/components/ui-kit"
 import {
   SettingsGroup,
+  SettingsRow,
   SettingsSection,
 } from "@/components/settings/settings-section"
 import { api, errorMessage } from "@/lib/api"
@@ -82,57 +82,52 @@ export function GuardrailPolicyPanel({ workspaceId }: { workspaceId: string }) {
       description="Check desired resources before approval and deployment. Policy changes require existing plans to be reviewed again."
     >
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="px-5 py-4 text-sm text-destructive">
           {error}
         </p>
       )}
       {!config && !error && (
-        <p role="status" className="text-sm text-muted-foreground">
+        <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
           Loading deployment guardrails…
         </p>
       )}
       {config && (
-        <SettingsGroup>
-          <div className="p-4 sm:p-5">
-            <form
-              onSubmit={save}
-              className="space-y-4"
-              onChange={() => setSaved(false)}
-            >
-              <FormField label="Enforcement mode" htmlFor={`${prefix}-mode`}>
+        <form onSubmit={save} onChange={() => setSaved(false)}>
+          <SettingsGroup>
+            <SettingsRow
+              label={<label htmlFor={`${prefix}-mode`}>Enforcement mode</label>}
+              description="What happens when a check finds a violation."
+              action={
                 <FormSelect
                   id={`${prefix}-mode`}
+                  className="w-full sm:w-72"
                   value={config.mode}
                   disabled={busy}
                   onValueChange={(mode) => {
-                    setConfig({
-                      ...config,
-                      mode: mode as GuardrailPolicy["mode"],
-                    })
+                    setConfig({ ...config, mode: mode as GuardrailPolicy["mode"] })
                     setSaved(false)
                   }}
                   items={[
                     { value: "audit", label: "Audit — record findings" },
                     { value: "warn", label: "Warn — highlight findings" },
-                    {
-                      value: "block",
-                      label: "Block — prevent deployment on violations",
-                    },
+                    { value: "block", label: "Block — prevent deployment" },
                   ]}
                 />
-              </FormField>
-              <fieldset disabled={busy} className="space-y-3">
-                <legend className="mb-2 text-sm font-medium">
-                  Enabled checks
-                </legend>
+              }
+            />
+            <fieldset disabled={busy} className="min-w-0 space-y-3 px-5 py-4">
+              <legend className="float-left mb-3 w-full text-sm font-medium">
+                Enabled checks
+                <span className="mt-1 block font-normal text-muted-foreground">
+                  {rules.length - (config.disabledRules?.length ?? 0)} of {rules.length} checks run on every plan.
+                </span>
+              </legend>
+              <div className="clear-both grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
                 {rules.map(([rule, label]) => (
-                  <label
-                    key={rule}
-                    className="flex items-center gap-3 text-sm"
-                    htmlFor={`${prefix}-${rule}`}
-                  >
+                  <label key={rule} className="flex items-start gap-3 text-sm" htmlFor={`${prefix}-${rule}`}>
                     <Checkbox
                       id={`${prefix}-${rule}`}
+                      className="mt-0.5"
                       checked={!config.disabledRules?.includes(rule)}
                       onCheckedChange={(enabled) => {
                         setConfig({
@@ -147,40 +142,35 @@ export function GuardrailPolicyPanel({ workspaceId }: { workspaceId: string }) {
                     {label}
                   </label>
                 ))}
-              </fieldset>
-              <FormField
-                label="Forbidden namespaces"
-                htmlFor={`${prefix}-namespaces`}
-              >
+              </div>
+            </fieldset>
+            <SettingsRow
+              label={<label htmlFor={`${prefix}-namespaces`}>Forbidden namespaces</label>}
+              description={<span id={`${prefix}-hint`}>Comma-separated exact names. Checked by the forbidden namespaces rule.</span>}
+              action={
                 <Input
                   id={`${prefix}-namespaces`}
+                  className="w-full sm:w-72"
                   value={namespaces}
                   disabled={busy}
                   placeholder="kube-system, production"
                   onChange={(event) => setNamespaces(event.target.value)}
                   aria-describedby={`${prefix}-hint`}
                 />
-                <p
-                  id={`${prefix}-hint`}
-                  className="text-xs text-muted-foreground"
-                >
-                  Comma-separated exact namespace names.
+              }
+            />
+            <div className="flex flex-wrap items-center justify-end gap-3 px-5 py-4">
+              {saved && (
+                <p role="status" className="mr-auto text-sm text-muted-foreground">
+                  Guardrails saved. Existing plans need a fresh review.
                 </p>
-              </FormField>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={busy} loading={busy}>
-                  Save guardrails
-                </Button>
-                {saved && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    Guardrails saved. Changed policies invalidate existing
-                    plans.
-                  </p>
-                )}
-              </div>
-            </form>
-          </div>
-        </SettingsGroup>
+              )}
+              <Button type="submit" disabled={busy} loading={busy}>
+                Save guardrails
+              </Button>
+            </div>
+          </SettingsGroup>
+        </form>
       )}
     </SettingsSection>
   )

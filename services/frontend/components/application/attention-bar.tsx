@@ -64,7 +64,7 @@ function RuntimeRow({ application, onViewResources, onOpenHealth }: { applicatio
  * check failures, load errors, ownership conflicts, namespace mismatch, deletion in progress and paused auto-sync.
  * Each row is a short summary with at most one primary action.
  */
-export function AttentionBar({ compact, runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity }: {
+export function AttentionBar({ compact, runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity, onReviewOwners }: {
   /** The live runtime is degraded or missing. The header badge alone is too easy to miss. */
   compact?: boolean
   runtimeProblem?: boolean
@@ -96,6 +96,8 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
   onResumeRevisionChange: (value: string) => void
   onKeepPin: () => void
   onResume: () => void
+  /** Opens the owners settings; shown while justcd.yaml proposes new owners. */
+  onReviewOwners?: () => void
 }) {
   // Ownership conflicts are summarised by their own row with a direct action.
   const issues = (application.statusIssues ?? []).filter((issue) => !(conflictCount > 0 && issue.code === "kubernetes.ownership_conflict"))
@@ -103,9 +105,10 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
   const mismatch = namespaceMismatch && !application.kustomizeNamespaceOverride
   const stalled = Boolean(application.retryTerminalReason || application.retryNextAt)
   const failedSync = latestOperation?.status === "failed" ? latestOperation : undefined
-  if (!runtimeProblem && !operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync) return null
+  const ownerProposal = Boolean(application.ownerProposalPending && onReviewOwners)
+  if (!runtimeProblem && !operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync && !ownerProposal) return null
   const resumeBlocked = busy || hasPendingOperation
-  const worst = runtimeProblem || operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 ? "text-warning" : "text-info"
+  const worst = runtimeProblem || operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 || ownerProposal ? "text-warning" : "text-info"
   const tone = worst === "text-destructive" ? "destructive" : worst === "text-warning" ? "warning" : "info"
   // One short name per problem, for the collapsed header on the other tabs.
   const labels = [
@@ -116,6 +119,7 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
     ...(plansError != null ? ["Plans could not be loaded"] : []),
     ...(conflictCount > 0 ? ["Ownership conflicts"] : []),
     ...(mismatch ? ["Namespace mismatch"] : []),
+    ...(ownerProposal ? ["Owner change proposed"] : []),
     ...(application.decommissioning ? ["Deletion in progress"] : []),
     ...(paused ? ["Auto-sync paused"] : []),
   ]
@@ -144,6 +148,9 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
         ? <Button size="sm" variant="outline"  render={<Link href={`/application-groups/${application.applicationGroupId}`} />}>Review group settings</Button>
         : <Button size="sm" variant="outline"  onClick={onReviewNamespaceSetting}>Review namespace setting</Button>}>
         <p className="mt-0.5 text-sm text-muted-foreground">A plan cannot be refreshed until an owner enables the namespace transform.</p>
+      </AttentionRow>}
+      {ownerProposal && <AttentionRow tone="warning" icon={AlertCircleIcon} title="justcd.yaml proposes new owners" actions={<Button size="sm" variant="outline" onClick={onReviewOwners}>Review owners</Button>}>
+        <p className="mt-0.5 text-sm text-muted-foreground">Owners change only after a workspace owner or a current owner approves the proposal.</p>
       </AttentionRow>}
       {application.decommissioning && <AttentionRow tone="destructive" icon={Alert02Icon} title="Deletion in progress" actions={canApprove && <Button size="sm" variant="outline"  disabled={busy || hasPendingOperation} onClick={onCancelDecommission}>Cancel deletion</Button>}>
         <p className="mt-0.5 text-sm text-muted-foreground">Auto-sync is paused. Review and apply the deletion plan, then finish removing the application.{application.configurationMissing && " Restore the Git definition to cancel deletion; discovery will recreate the plan while it remains removed."}</p>

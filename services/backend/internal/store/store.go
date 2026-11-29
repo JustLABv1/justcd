@@ -864,6 +864,17 @@ type ApprovalRule struct {
 	RequiredApprovals int      `json:"requiredApprovals"`
 	ApproverRoles     []string `json:"approverRoles"`
 	ApproverUserIDs   []string `json:"approverUserIds"`
+	// ApplicationOwners lets the application's owners approve, whatever their
+	// workspace role. With no roles or members selected, only owners approve.
+	ApplicationOwners bool `json:"applicationOwners,omitempty"`
+	// RequiredOwnerApprovals is how many of RequiredApprovals must come from
+	// application owners. A positive value implies ApplicationOwners.
+	RequiredOwnerApprovals int `json:"requiredOwnerApprovals,omitempty"`
+}
+
+// IncludesOwners reports whether application owners take part in the rule.
+func (r ApprovalRule) IncludesOwners() bool {
+	return r.ApplicationOwners || r.RequiredOwnerApprovals > 0
 }
 
 type ApprovalPolicy struct {
@@ -894,7 +905,7 @@ func ApprovalRuleAllows(rule ApprovalRule, role, userID string) bool {
 			return 0
 		}
 	}
-	if len(rule.ApproverRoles) == 0 && len(rule.ApproverUserIDs) == 0 && rule.RequiredApprovals > 0 {
+	if len(rule.ApproverRoles) == 0 && len(rule.ApproverUserIDs) == 0 && !rule.IncludesOwners() && rule.RequiredApprovals > 0 {
 		return role == "owner"
 	}
 	for _, allowedRole := range rule.ApproverRoles {
@@ -903,6 +914,17 @@ func ApprovalRuleAllows(rule ApprovalRule, role, userID string) bool {
 		}
 	}
 	return false
+}
+
+func scanOwnerApproval(raw []byte) (*core.OwnerApproval, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var out core.OwnerApproval
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func DefaultApprovalPolicy() ApprovalPolicy {
@@ -1504,12 +1526,19 @@ type Application struct {
 	RollbackResumeRequiresRevision bool                               `json:"rollbackResumeRequiresRevision"`
 	RollbackResumeState            *ApplicationRollbackState          `json:"-"`
 	ApprovalPolicyOverride         *ApprovalPolicyOverride            `json:"approvalPolicyOverride,omitempty"`
-	RetryPolicy                    RetryPolicy                        `json:"retryPolicy"`
-	RetryAttemptCount              int                                `json:"retryAttemptCount"`
-	RetryNextAt                    *time.Time                         `json:"retryNextAt,omitempty"`
-	RetryTerminalReason            string                             `json:"retryTerminalReason,omitempty"`
-	RetryLastErrorCode             string                             `json:"retryLastErrorCode,omitempty"`
-	CreatedAt                      time.Time                          `json:"createdAt"`
+	OwnerIDs                       []string                           `json:"ownerIds"`
+	OwnersSource                   string                             `json:"ownersSource"`
+	OwnerProposalPending           bool                               `json:"ownerProposalPending"`
+	RepositoryApprovalPolicy       *RepositoryApprovalPolicy          `json:"repositoryApprovalPolicy,omitempty"`
+	// RepositoryOwners holds the owner references from justcd.yaml during
+	// repository discovery; nil means the definition does not manage owners.
+	RepositoryOwners    *RepositoryOwners `json:"-"`
+	RetryPolicy         RetryPolicy       `json:"retryPolicy"`
+	RetryAttemptCount   int               `json:"retryAttemptCount"`
+	RetryNextAt         *time.Time        `json:"retryNextAt,omitempty"`
+	RetryTerminalReason string            `json:"retryTerminalReason,omitempty"`
+	RetryLastErrorCode  string            `json:"retryLastErrorCode,omitempty"`
+	CreatedAt           time.Time         `json:"createdAt"`
 }
 
 type ApplicationStatusIssue struct {
@@ -1646,8 +1675,8 @@ func scanHelmChart(raw []byte) (*core.HelmChartSource, error) {
 
 func scanApplication(row interface{ Scan(...any) error }) (Application, error) {
 	var a Application
-	var namespaces, helmValuesFiles, namespaceManifestPaths, targetValuesFiles, namespaceValues, rawApprovalOverride, rawRollbackState, rawStatusIssues, rawHealthResources, rawHealthWarnings, rawBranchTest, rawLabels, rawHelmChart []byte
-	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.SourceID, &a.Revision, &a.ManifestPath, &a.Renderer, &a.KustomizeHelmEnabled, &a.KustomizeNamespaceOverride, &helmValuesFiles, &a.HelmValuesYAML, &a.ApplicationGroupID, &a.TargetManifestPath, &namespaceManifestPaths, &targetValuesFiles, &a.TargetHelmValuesYAML, &namespaceValues, &a.ClusterID, &namespaces, &a.SyncPolicy, &a.PollSeconds, &a.LastCheckedAt, &a.LastSyncedRevision, &a.Health, &rawStatusIssues, &a.Decommissioning, &rawApprovalOverride, &a.AutoSyncPaused, &rawRollbackState, &a.RollbackResumeRequiresRevision, &a.CreatedAt, &a.RetryPolicy.Enabled, &a.RetryPolicy.MaxAttempts, &a.RetryPolicy.InitialDelaySeconds, &a.RetryPolicy.MaxDelaySeconds, &a.RetryPolicy.JitterPercent, &a.RetryAttemptCount, &a.RetryNextAt, &a.RetryTerminalReason, &a.RetryLastErrorCode, &a.HealthCondition.Status, &a.HealthCondition.Reason, &a.HealthCondition.Message, &a.HealthCondition.LastTransitionTime, &a.HealthCondition.ObservedAt, &rawHealthResources, &rawHealthWarnings, &a.RepositoryConfigurationID, &a.ConfigurationPath, &a.ConfigurationCommit, &a.ConfigurationHash, &a.ConfigurationMissing, &a.HelmReleaseName, &a.CreateNamespaces, &a.ClusterName, &rawBranchTest, &rawLabels, &rawHelmChart)
+	var namespaces, helmValuesFiles, namespaceManifestPaths, targetValuesFiles, namespaceValues, rawApprovalOverride, rawRollbackState, rawStatusIssues, rawHealthResources, rawHealthWarnings, rawBranchTest, rawLabels, rawHelmChart, rawOwnerIDs, rawRepositoryApprovals []byte
+	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.SourceID, &a.Revision, &a.ManifestPath, &a.Renderer, &a.KustomizeHelmEnabled, &a.KustomizeNamespaceOverride, &helmValuesFiles, &a.HelmValuesYAML, &a.ApplicationGroupID, &a.TargetManifestPath, &namespaceManifestPaths, &targetValuesFiles, &a.TargetHelmValuesYAML, &namespaceValues, &a.ClusterID, &namespaces, &a.SyncPolicy, &a.PollSeconds, &a.LastCheckedAt, &a.LastSyncedRevision, &a.Health, &rawStatusIssues, &a.Decommissioning, &rawApprovalOverride, &a.AutoSyncPaused, &rawRollbackState, &a.RollbackResumeRequiresRevision, &a.CreatedAt, &a.RetryPolicy.Enabled, &a.RetryPolicy.MaxAttempts, &a.RetryPolicy.InitialDelaySeconds, &a.RetryPolicy.MaxDelaySeconds, &a.RetryPolicy.JitterPercent, &a.RetryAttemptCount, &a.RetryNextAt, &a.RetryTerminalReason, &a.RetryLastErrorCode, &a.HealthCondition.Status, &a.HealthCondition.Reason, &a.HealthCondition.Message, &a.HealthCondition.LastTransitionTime, &a.HealthCondition.ObservedAt, &rawHealthResources, &rawHealthWarnings, &a.RepositoryConfigurationID, &a.ConfigurationPath, &a.ConfigurationCommit, &a.ConfigurationHash, &a.ConfigurationMissing, &a.HelmReleaseName, &a.CreateNamespaces, &a.ClusterName, &rawBranchTest, &rawLabels, &rawHelmChart, &rawOwnerIDs, &a.OwnersSource, &a.OwnerProposalPending, &rawRepositoryApprovals)
 	if err == nil {
 		err = json.Unmarshal(rawStatusIssues, &a.StatusIssues)
 	}
@@ -1717,11 +1746,24 @@ func scanApplication(row interface{ Scan(...any) error }) (Application, error) {
 	if err == nil {
 		a.HelmChart, err = scanHelmChart(rawHelmChart)
 	}
+	if err == nil {
+		err = json.Unmarshal(rawOwnerIDs, &a.OwnerIDs)
+	}
+	if a.OwnerIDs == nil {
+		a.OwnerIDs = []string{}
+	}
+	if err == nil && len(rawRepositoryApprovals) > 0 && string(rawRepositoryApprovals) != "null" {
+		var policy RepositoryApprovalPolicy
+		err = json.Unmarshal(rawRepositoryApprovals, &policy)
+		if err == nil {
+			a.RepositoryApprovalPolicy = &policy
+		}
+	}
 	a.RetryPolicy = NormalizeRetryPolicy(a.RetryPolicy)
 	return a, err
 }
 
-const applicationColumns = `id,workspace_id,name,source_id,revision,manifest_path,renderer,kustomize_helm_enabled,kustomize_namespace_override,helm_values_files,helm_values_yaml,COALESCE(application_group_id,''),target_manifest_path,namespace_manifest_paths,target_helm_values_files,target_helm_values_yaml,namespace_helm_values,cluster_id,namespaces,sync_policy,poll_seconds,last_checked_at,COALESCE(last_synced_revision,''),health,status_issues,decommissioning,approval_policy_override,auto_sync_paused,rollback_resume_state,rollback_resume_requires_revision,created_at,retry_enabled,retry_max_attempts,retry_initial_delay_seconds,retry_max_delay_seconds,retry_jitter_percent,retry_attempt_count,retry_next_at,retry_terminal_reason,retry_last_error_code,health_condition_status,health_condition_reason,health_condition_message,health_condition_last_transition_at,health_condition_observed_at,health_condition_resources,health_condition_warnings,COALESCE(repository_configuration_id,''),configuration_path,configuration_commit,configuration_hash,configuration_missing,helm_release_name,create_namespaces,COALESCE((SELECT c.name FROM clusters c WHERE c.id=cluster_id),''),branch_test,labels,helm_chart`
+const applicationColumns = `id,workspace_id,name,source_id,revision,manifest_path,renderer,kustomize_helm_enabled,kustomize_namespace_override,helm_values_files,helm_values_yaml,COALESCE(application_group_id,''),target_manifest_path,namespace_manifest_paths,target_helm_values_files,target_helm_values_yaml,namespace_helm_values,cluster_id,namespaces,sync_policy,poll_seconds,last_checked_at,COALESCE(last_synced_revision,''),health,status_issues,decommissioning,approval_policy_override,auto_sync_paused,rollback_resume_state,rollback_resume_requires_revision,created_at,retry_enabled,retry_max_attempts,retry_initial_delay_seconds,retry_max_delay_seconds,retry_jitter_percent,retry_attempt_count,retry_next_at,retry_terminal_reason,retry_last_error_code,health_condition_status,health_condition_reason,health_condition_message,health_condition_last_transition_at,health_condition_observed_at,health_condition_resources,health_condition_warnings,COALESCE(repository_configuration_id,''),configuration_path,configuration_commit,configuration_hash,configuration_missing,helm_release_name,create_namespaces,COALESCE((SELECT c.name FROM clusters c WHERE c.id=cluster_id),''),branch_test,labels,helm_chart,` + applicationOwnerColumns
 
 func (s *Store) ApplicationByID(ctx context.Context, id string) (Application, error) {
 	return scanApplication(s.DB.QueryRowContext(ctx, `SELECT `+applicationColumns+` FROM applications WHERE id=$1`, id))
@@ -1870,6 +1912,10 @@ func (s *Store) EffectiveApprovalPolicy(ctx context.Context, app Application) (A
 		if app.ApprovalPolicyOverride.Deletion != nil {
 			policy.Deletion = *app.ApprovalPolicyOverride.Deletion
 		}
+	}
+	if app.RepositoryApprovalPolicy != nil {
+		policy.Sync = app.RepositoryApprovalPolicy.Sync.Tighten(policy.Sync)
+		policy.Deletion = app.RepositoryApprovalPolicy.Deletion.Tighten(policy.Deletion)
 	}
 	return policy, nil
 }
@@ -2649,6 +2695,14 @@ func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (Pl
 	if err != nil {
 		return PlanRecord{}, false, err
 	}
+	var ownerApproval any
+	if record.Plan.OwnerApproval != nil {
+		encoded, err := json.Marshal(record.Plan.OwnerApproval)
+		if err != nil {
+			return PlanRecord{}, false, err
+		}
+		ownerApproval = encoded
+	}
 	var rollbackTarget any
 	if record.Plan.Rollback != nil {
 		encoded, err := json.Marshal(record.Plan.Rollback)
@@ -2741,7 +2795,7 @@ func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (Pl
 	if _, err = tx.ExecContext(ctx, `UPDATE plans SET status='stale' WHERE application_id=$1 AND status='current'`, record.Plan.ApplicationID); err != nil {
 		return PlanRecord{}, false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO plans(id,application_id,revision,digest,bindings,changes,desired,created_by,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,namespace_creations,approval_reasons,policy_evaluation,recheck_basis) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, record.ID, record.Plan.ApplicationID, record.Plan.Revision, record.Plan.Digest, bindings, changes, desired, record.CreatedBy, record.ExpiresAt, record.Status, ignored, selection, record.Plan.IgnoreRulesDigest, record.Plan.Decommission, record.Plan.ApprovalKind, record.Plan.RequiredApprovals, approverRoles, approverUserIDs, rollbackTarget, namespaceCreations, reviewReasons, policyEvaluation, record.RecheckBasis)
+	_, err = tx.ExecContext(ctx, `INSERT INTO plans(id,application_id,revision,digest,bindings,changes,desired,created_by,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,namespace_creations,approval_reasons,policy_evaluation,recheck_basis,owner_approval) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, record.ID, record.Plan.ApplicationID, record.Plan.Revision, record.Plan.Digest, bindings, changes, desired, record.CreatedBy, record.ExpiresAt, record.Status, ignored, selection, record.Plan.IgnoreRulesDigest, record.Plan.Decommission, record.Plan.ApprovalKind, record.Plan.RequiredApprovals, approverRoles, approverUserIDs, rollbackTarget, namespaceCreations, reviewReasons, policyEvaluation, record.RecheckBasis, ownerApproval)
 	if err != nil {
 		return PlanRecord{}, false, err
 	}
@@ -2774,9 +2828,12 @@ func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (Pl
 
 func (s *Store) PlanByID(ctx context.Context, id string) (PlanRecord, error) {
 	var out PlanRecord
-	var bindings, changes, desired, ignored, selection, approverRoles, approverUserIDs, rollbackTarget, triggerInfo, namespaceCreations, reviewReasons, policyEvaluation []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT id,application_id,revision,digest,bindings,changes,desired,created_by,created_at,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,trigger_info,namespace_creations,approval_reasons,policy_evaluation,recheck_basis FROM plans WHERE id=$1`, id).Scan(&out.ID, &out.Plan.ApplicationID, &out.Plan.Revision, &out.Plan.Digest, &bindings, &changes, &desired, &out.CreatedBy, &out.CreatedAt, &out.ExpiresAt, &out.Status, &ignored, &selection, &out.Plan.IgnoreRulesDigest, &out.Plan.Decommission, &out.Plan.ApprovalKind, &out.Plan.RequiredApprovals, &approverRoles, &approverUserIDs, &rollbackTarget, &triggerInfo, &namespaceCreations, &reviewReasons, &policyEvaluation, &out.RecheckBasis)
+	var bindings, changes, desired, ignored, selection, approverRoles, approverUserIDs, rollbackTarget, triggerInfo, namespaceCreations, reviewReasons, policyEvaluation, ownerApproval []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT id,application_id,revision,digest,bindings,changes,desired,created_by,created_at,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,trigger_info,namespace_creations,approval_reasons,policy_evaluation,recheck_basis,owner_approval FROM plans WHERE id=$1`, id).Scan(&out.ID, &out.Plan.ApplicationID, &out.Plan.Revision, &out.Plan.Digest, &bindings, &changes, &desired, &out.CreatedBy, &out.CreatedAt, &out.ExpiresAt, &out.Status, &ignored, &selection, &out.Plan.IgnoreRulesDigest, &out.Plan.Decommission, &out.Plan.ApprovalKind, &out.Plan.RequiredApprovals, &approverRoles, &approverUserIDs, &rollbackTarget, &triggerInfo, &namespaceCreations, &reviewReasons, &policyEvaluation, &out.RecheckBasis, &ownerApproval)
 	if err != nil {
+		return PlanRecord{}, err
+	}
+	if out.Plan.OwnerApproval, err = scanOwnerApproval(ownerApproval); err != nil {
 		return PlanRecord{}, err
 	}
 	if len(triggerInfo) > 0 {
@@ -2836,7 +2893,7 @@ func (s *Store) ListPlans(ctx context.Context, applicationID string, limit int) 
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,application_id,revision,digest,bindings,changes,desired,created_by,created_at,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,trigger_info,namespace_creations,approval_reasons,policy_evaluation FROM plans WHERE application_id=$1 ORDER BY created_at DESC LIMIT $2`, applicationID, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,application_id,revision,digest,bindings,changes,desired,created_by,created_at,expires_at,status,ignored_changes,selection,ignore_rules_digest,decommission,approval_kind,required_approvals,approver_roles,approver_user_ids,rollback_target,trigger_info,namespace_creations,approval_reasons,policy_evaluation,owner_approval FROM plans WHERE application_id=$1 ORDER BY created_at DESC LIMIT $2`, applicationID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -2844,9 +2901,13 @@ func (s *Store) ListPlans(ctx context.Context, applicationID string, limit int) 
 	items := make([]PlanRecord, 0)
 	for rows.Next() {
 		var out PlanRecord
-		var bindings, changes, desired, ignored, selection, approverRoles, approverUserIDs, rollbackTarget, triggerInfo, namespaceCreations, reviewReasons, policyEvaluation []byte
-		if err := rows.Scan(&out.ID, &out.Plan.ApplicationID, &out.Plan.Revision, &out.Plan.Digest, &bindings, &changes, &desired, &out.CreatedBy, &out.CreatedAt, &out.ExpiresAt, &out.Status, &ignored, &selection, &out.Plan.IgnoreRulesDigest, &out.Plan.Decommission, &out.Plan.ApprovalKind, &out.Plan.RequiredApprovals, &approverRoles, &approverUserIDs, &rollbackTarget, &triggerInfo, &namespaceCreations, &reviewReasons, &policyEvaluation); err != nil {
+		var bindings, changes, desired, ignored, selection, approverRoles, approverUserIDs, rollbackTarget, triggerInfo, namespaceCreations, reviewReasons, policyEvaluation, ownerApproval []byte
+		if err := rows.Scan(&out.ID, &out.Plan.ApplicationID, &out.Plan.Revision, &out.Plan.Digest, &bindings, &changes, &desired, &out.CreatedBy, &out.CreatedAt, &out.ExpiresAt, &out.Status, &ignored, &selection, &out.Plan.IgnoreRulesDigest, &out.Plan.Decommission, &out.Plan.ApprovalKind, &out.Plan.RequiredApprovals, &approverRoles, &approverUserIDs, &rollbackTarget, &triggerInfo, &namespaceCreations, &reviewReasons, &policyEvaluation, &ownerApproval); err != nil {
 			return nil, err
+		}
+		var ownerErr error
+		if out.Plan.OwnerApproval, ownerErr = scanOwnerApproval(ownerApproval); ownerErr != nil {
+			return nil, ownerErr
 		}
 		if len(triggerInfo) > 0 {
 			out.Trigger = &GitPushTrigger{}
@@ -3080,8 +3141,8 @@ func (s *Store) CreateApproval(ctx context.Context, id, planID string, approval 
 	var workspaceID string
 	var planExpires time.Time
 	var required int
-	var changesRaw, approverRolesRaw, approverUserIDsRaw []byte
-	if err := tx.QueryRowContext(ctx, `SELECT p.status,p.digest,p.expires_at,p.required_approvals,p.changes,p.approver_roles,p.approver_user_ids,a.workspace_id FROM plans p JOIN applications a ON a.id=p.application_id WHERE p.id=$1 FOR UPDATE OF p`, planID).Scan(&status, &digest, &planExpires, &required, &changesRaw, &approverRolesRaw, &approverUserIDsRaw, &workspaceID); err != nil {
+	var changesRaw, approverRolesRaw, approverUserIDsRaw, ownerApprovalRaw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT p.status,p.digest,p.expires_at,p.required_approvals,p.changes,p.approver_roles,p.approver_user_ids,p.owner_approval,a.workspace_id FROM plans p JOIN applications a ON a.id=p.application_id WHERE p.id=$1 FOR UPDATE OF p`, planID).Scan(&status, &digest, &planExpires, &required, &changesRaw, &approverRolesRaw, &approverUserIDsRaw, &ownerApprovalRaw, &workspaceID); err != nil {
 		return err
 	}
 	if status != "current" || digest != approval.PlanDigest || !time.Now().Before(planExpires) {
@@ -3116,14 +3177,17 @@ func (s *Store) CreateApproval(ctx context.Context, id, planID string, approval 
 			}
 		}
 	}
-	var rule ApprovalRule
+	// Rebuild the plan's snapshotted rule so the core counting rules apply.
+	rule := core.Plan{RequiredApprovals: required, RequiresApproval: required > 0}
 	if err := json.Unmarshal(approverRolesRaw, &rule.ApproverRoles); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(approverUserIDsRaw, &rule.ApproverUserIDs); err != nil {
 		return err
 	}
-	rule.RequiredApprovals = required
+	if rule.OwnerApproval, err = scanOwnerApproval(ownerApprovalRaw); err != nil {
+		return err
+	}
 	workspaceRole := func(actorID string) (string, error) {
 		var role string
 		err := tx.QueryRowContext(ctx, `SELECT CASE WHEN u.is_admin THEN 'owner' ELSE COALESCE((SELECT member_roles.role FROM (
@@ -3133,7 +3197,7 @@ func (s *Store) CreateApproval(ctx context.Context, id, planID string, approval 
 		return role, err
 	}
 	currentRole, err := workspaceRole(approval.ActorID)
-	if err != nil || currentRole == "" || !ApprovalRuleAllows(rule, currentRole, approval.ActorID) {
+	if err != nil || currentRole == "" || !core.ApprovalRoleAllows(rule, currentRole, approval.ActorID) {
 		return errors.New("approver is no longer eligible for this plan")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT actor_id FROM deletion_approvals WHERE plan_id=$1 AND plan_digest=$2 AND used_at IS NULL AND expires_at>NOW()`, planID, approval.PlanDigest)
@@ -3154,18 +3218,21 @@ func (s *Store) CreateApproval(ctx context.Context, id, planID string, approval 
 		return err
 	}
 	rows.Close()
-	eligibleApprovals := 0
+	var tally core.ApprovalTally
 	for _, actorID := range actors {
 		role, err := workspaceRole(actorID)
 		if err != nil {
 			return err
 		}
-		if role != "" && ApprovalRuleAllows(rule, role, actorID) {
-			eligibleApprovals++
+		if role != "" && core.ApprovalRoleAllows(rule, role, actorID) {
+			tally.Add(rule, role, actorID)
 		}
 	}
-	if required == 0 || eligibleApprovals >= required {
+	if required == 0 || core.ApprovalsComplete(rule, tally) {
 		return errors.New("this plan already has all required approvals")
+	}
+	if !core.ApprovalWouldCount(rule, tally, currentRole, approval.ActorID) {
+		return errors.New("the remaining approvals must come from application owners; approver is not eligible")
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO deletion_approvals(id,plan_id,actor_id,plan_digest,deletes,expires_at,comment) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, planID, approval.ActorID, approval.PlanDigest, payload, expires, comment); err != nil {
 		return err

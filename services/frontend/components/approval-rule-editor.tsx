@@ -45,6 +45,18 @@ export function ApprovalRuleEditor({
     onChange({ ...rule, approverRoles: nextRoles })
   }
 
+  const ownerApprovals = rule.requiredOwnerApprovals ?? 0
+  const ownersSelected = Boolean(rule.applicationOwners) || ownerApprovals > 0
+
+  function setRequired(value: number) {
+    const required = Number.isFinite(value) ? Math.max(minimum, Math.min(5, Math.trunc(value))) : minimum
+    onChange({ ...rule, requiredApprovals: required, requiredOwnerApprovals: Math.min(ownerApprovals, required) })
+  }
+
+  function toggleOwners(checked: boolean) {
+    onChange({ ...rule, applicationOwners: checked, requiredOwnerApprovals: checked ? ownerApprovals : 0 })
+  }
+
   function toggleMember(userId: string, checked: boolean) {
     const nextUserIds = checked
       ? [...configuredUserIds, userId]
@@ -70,10 +82,7 @@ export function ApprovalRuleEditor({
             step={1}
             value={rule.requiredApprovals}
             disabled={disabled}
-            onChange={(event) => {
-              const value = Number(event.target.value)
-              onChange({ ...rule, requiredApprovals: Number.isFinite(value) ? Math.max(minimum, Math.min(5, Math.trunc(value))) : minimum })
-            }}
+            onChange={(event) => setRequired(Number(event.target.value))}
           />
         </FormField>
       </div>
@@ -89,6 +98,39 @@ export function ApprovalRuleEditor({
           ))}
         </div>
         <p className="text-sm leading-5 text-muted-foreground">A higher workspace role also qualifies. Selected members qualify regardless of role.</p>
+        <div className="grid grid-cols-1 gap-4 pt-3 sm:grid-cols-[minmax(0,1fr)_10rem] sm:items-center">
+          <div>
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Checkbox checked={ownersSelected} disabled={disabled} onCheckedChange={(checked) => toggleOwners(Boolean(checked))} />
+              Application owners
+            </label>
+            <p className="mt-1 pl-6 text-sm leading-5 text-muted-foreground">
+              {ownersSelected
+                ? ownerApprovals > 0 && ownerApprovals >= rule.requiredApprovals
+                  ? "Only application owners can approve."
+                  : ownerApprovals > 0
+                    ? `${ownerApprovals} of ${rule.requiredApprovals} approvals must come from application owners.`
+                    : "Application owners can approve, whatever their workspace role."
+                : "Owners are set per application. Enable to let them approve."}
+              {ownersSelected && " If an application has too few owners, workspace owners stand in."}
+            </p>
+          </div>
+          {ownersSelected && rule.requiredApprovals > 0 && <FormField label="From owners" htmlFor={`${id}-owner-count`}>
+            <Input
+              id={`${id}-owner-count`}
+              type="number"
+              min={0}
+              max={rule.requiredApprovals}
+              step={1}
+              value={ownerApprovals}
+              disabled={disabled}
+              onChange={(event) => {
+                const value = Number(event.target.value)
+                onChange({ ...rule, applicationOwners: true, requiredOwnerApprovals: Number.isFinite(value) ? Math.max(0, Math.min(rule.requiredApprovals, Math.trunc(value))) : 0 })
+              }}
+            />
+          </FormField>}
+        </div>
         {members.length > 0 ? (
           <div className="mt-3 space-y-3 pt-3">
             <div className="flex flex-wrap items-end justify-between gap-3">

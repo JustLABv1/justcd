@@ -84,11 +84,12 @@ func (s *Server) applyPRCommentApprovals(ctx context.Context, connection store.S
 	if err != nil {
 		return err
 	}
-	ids := []string{}
-	for _, approval := range approvals {
-		ids = append(ids, approval.ID)
+	planApp, err := s.Store.ApplicationByID(ctx, record.Plan.ApplicationID)
+	if err != nil {
+		return err
 	}
-	if len(ids) < core.RequiredApprovalCount(record.Plan) {
+	tally, ids := s.planApprovalTally(ctx, record.Plan, planApp.WorkspaceID, approvals)
+	if !core.ApprovalsComplete(record.Plan, tally) {
 		return nil
 	}
 	// Verify the provider again immediately before queueing, even when a webhook

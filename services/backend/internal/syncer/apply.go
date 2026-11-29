@@ -101,6 +101,7 @@ func (s *Service) ApplyWithApprovals(ctx context.Context, planID, actorID string
 			if err != nil || role == "" || !core.ApprovalRoleAllows(record.Plan, role, stored.Approval.ActorID) {
 				return store.Operation{}, errors.New("approver is no longer eligible for this plan")
 			}
+			stored.Approval.OwnerApproval = core.IsOwnerApprover(record.Plan, role, stored.Approval.ActorID)
 			approvals = append(approvals, stored.Approval)
 		}
 		if err := core.AuthorizeApplyMany(record.Plan, approvals, time.Now()); err != nil {
@@ -279,6 +280,7 @@ func (s *Service) executeQueuedOperation(ctx context.Context, operation store.Op
 			if err != nil || role == "" || !core.ApprovalRoleAllows(record.Plan, role, stored.Approval.ActorID) {
 				return finishFailure(errors.New("approver is no longer eligible for this plan"), "failed")
 			}
+			stored.Approval.OwnerApproval = core.IsOwnerApprover(record.Plan, role, stored.Approval.ActorID)
 			approvals = append(approvals, stored.Approval)
 		}
 		if err := core.AuthorizeApplyMany(record.Plan, approvals, authorizationTime); err != nil {

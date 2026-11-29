@@ -416,7 +416,7 @@ func (s *Service) calculateDecommissionPlan(ctx context.Context, app store.Appli
 	if err != nil {
 		return core.Plan{}, err
 	}
-	setApprovalRule(&plan, "deletion", policy.Deletion)
+	setApprovalRule(&plan, "deletion", policy.Deletion, app.OwnerIDs)
 	setReviewReasons(&plan, app, false)
 	if err := s.evaluateGuardrails(ctx, app, &plan, nil); err != nil {
 		return core.Plan{}, err
@@ -819,11 +819,11 @@ func setSyncApprovalPolicy(plan *core.Plan, app store.Application, policy store.
 	} else if hasClusterScoped && rule.RequiredApprovals == 0 {
 		// Cluster-scoped changes keep the existing explicit owner approval
 		// safeguard even when ordinary sync approvals are disabled.
-		rule = store.ApprovalRule{RequiredApprovals: 1, ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{}}
+		rule = store.ApprovalRule{RequiredApprovals: 1, ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{}, ApplicationOwners: rule.ApplicationOwners, RequiredOwnerApprovals: rule.RequiredOwnerApprovals}
 	}
 	if hasTakeover {
 		count := max(1, rule.RequiredApprovals)
-		kind, rule = "takeover", store.ApprovalRule{RequiredApprovals: count, ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{}}
+		kind, rule = "takeover", store.ApprovalRule{RequiredApprovals: count, ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{}, ApplicationOwners: rule.ApplicationOwners, RequiredOwnerApprovals: rule.RequiredOwnerApprovals}
 	}
 	if app.SyncPolicy == "auto" {
 		if hasDeletes {
@@ -837,21 +837,38 @@ func setSyncApprovalPolicy(plan *core.Plan, app store.Application, policy store.
 		}
 	}
 	if hasRecreation {
-		kind, rule = "recreation", store.ApprovalRule{RequiredApprovals: max(1, rule.RequiredApprovals, policy.Sync.RequiredApprovals, policy.Deletion.RequiredApprovals), ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{}}
+		kind, rule = "recreation", store.ApprovalRule{RequiredApprovals: max(1, rule.RequiredApprovals, policy.Sync.RequiredApprovals, policy.Deletion.RequiredApprovals), ApproverRoles: []string{"owner"}, ApproverUserIDs: []string{},
+			ApplicationOwners: policy.Sync.IncludesOwners() || policy.Deletion.IncludesOwners(), RequiredOwnerApprovals: max(policy.Sync.RequiredOwnerApprovals, policy.Deletion.RequiredOwnerApprovals)}
 	}
-	setApprovalRule(plan, kind, rule)
+	setApprovalRule(plan, kind, rule, app.OwnerIDs)
 	setReviewReasons(plan, app, hasClusterScoped && policy.Sync.RequiredApprovals == 0 && !hasDeletes)
 }
 
-func setApprovalRule(plan *core.Plan, kind string, rule store.ApprovalRule) {
+func setApprovalRule(plan *core.Plan, kind string, rule store.ApprovalRule, owners []string) {
 	plan.ApprovalKind = kind
 	plan.RequiredApprovals = 0
 	plan.ApproverRoles = append([]string{}, rule.ApproverRoles...)
 	plan.ApproverUserIDs = append([]string{}, rule.ApproverUserIDs...)
+	plan.OwnerApproval = nil
 	if len(plan.Changes) > 0 {
 		plan.RequiredApprovals = rule.RequiredApprovals
 	}
 	plan.RequiresApproval = plan.RequiredApprovals > 0
+	if plan.RequiredApprovals > 0 && rule.IncludesOwners() {
+		plan.OwnerApproval = ownerApprovalRule(rule, plan.RequiredApprovals, owners)
+	}
+}
+
+// ownerApprovalRule snapshots the application owners for a plan. When the
+// application has too few owners for the rule, workspace owners stand in so
+// the plan never becomes impossible to approve; the plan says so.
+func ownerApprovalRule(rule store.ApprovalRule, required int, owners []string) *core.OwnerApproval {
+	out := &core.OwnerApproval{ApproverIDs: append([]string{}, owners...), Required: min(rule.RequiredOwnerApprovals, required)}
+	onlyOwners := len(rule.ApproverRoles) == 0 && len(rule.ApproverUserIDs) == 0
+	if len(owners) < out.Required || (onlyOwners && len(owners) < required) {
+		out.Fallback = true
+	}
+	return out
 }
 
 func normalizeSelection(selection core.PlanSelection) core.PlanSelection {

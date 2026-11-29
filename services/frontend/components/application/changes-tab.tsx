@@ -153,7 +153,7 @@ function planPickerItems(plans: PlanRecord[], activeId: string | undefined, now:
     })
 }
 
-export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plansLoading, plansError, retryingPlans, onRetryPlans, decommissioning, canDeploy, canApprove, busy, hasPendingOperation, pendingAction, hasOwnershipConflict, onReviewOwnershipConflict, reviewResource, onReviewResourceChange, selectionResources, selectionFields, selectionRecreations = [], onRecreationChange, selectionDirty, onToggleResource, onToggleField, onResetSelection, onSaveSelection, ignoreRules, ignoreReasons, onIgnoreReasonChange, onSaveIgnore, onRemoveRule, requiredApprovals, approvedApprovals, approvalsComplete, approverRoles, approverMembers, approvalSummary, approvalError = null, autoApplyAfterApproval = false, approvalComment, onApprovalCommentChange, onApprove, onApply, onCreatePlan, onKeepNamespacesChange, progress, operation, planTask, operationDetails, approvalPending = false }: {
+export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plansLoading, plansError, retryingPlans, onRetryPlans, decommissioning, canDeploy, canApprove, busy, hasPendingOperation, pendingAction, hasOwnershipConflict, onReviewOwnershipConflict, reviewResource, onReviewResourceChange, selectionResources, selectionFields, selectionRecreations = [], onRecreationChange, selectionDirty, onToggleResource, onToggleField, onResetSelection, onSaveSelection, ignoreRules, ignoreReasons, onIgnoreReasonChange, onSaveIgnore, onRemoveRule, requiredApprovals, approvedApprovals, approvalsComplete, approverRoles, approverMembers, approverOwners = [], approvalSummary, approvalError = null, autoApplyAfterApproval = false, approvalComment, onApprovalCommentChange, onApprove, onApply, onCreatePlan, onKeepNamespacesChange, progress, operation, planTask, operationDetails, approvalPending = false }: {
   onKeepNamespacesChange?: (keep: boolean) => void
   workspaceId?: string
   plans: PlanRecord[]
@@ -192,6 +192,8 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   approvalsComplete: boolean
   approverRoles: string[]
   approverMembers: { id: string; label: string }[]
+  /** Application owners snapshotted into the plan's approval rule. */
+  approverOwners?: { id: string; label: string }[]
   approvalSummary: PlanApprovalSummary | null
   approvalError?: unknown
   autoApplyAfterApproval?: boolean
@@ -250,6 +252,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
     : ((activePlan?.plan.decommission || activePlan?.plan.rollback) && !canApprove) ? "A workspace owner must apply this deletion or rollback plan."
     : activePlan && activePlan.status !== "current" ? "Refresh the plan before applying; this plan is no longer current."
     : activePlan && !activePlan.plan.rollback && activePlan.plan.changes.length === 0 && !activePlan.plan.decommission ? "There are no changes to apply."
+    : activePlan?.plan.requiresApproval && !approvalsComplete && approvedApprovals >= requiredApprovals ? `${Math.max(1, (approvalSummary?.requiredOwnerApprovals ?? 0) - (approvalSummary?.approvedOwnerApprovals ?? 0))} more approval${(approvalSummary?.requiredOwnerApprovals ?? 0) - (approvalSummary?.approvedOwnerApprovals ?? 0) === 1 ? "" : "s"} from application owners required before applying.`
     : activePlan?.plan.requiresApproval && !approvalsComplete ? `${Math.max(0, requiredApprovals - approvedApprovals)} more eligible approval${requiredApprovals - approvedApprovals === 1 ? "" : "s"} required before applying.`
     : null
 
@@ -273,7 +276,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
     {!activePlan && lifecycle}
     {shownTask?.status === "failed" && <Sheet side="right" open={taskOpen} onOpenChange={setTaskOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Plan generation failed</SheetTitle></SheetHeader><SheetBody className="space-y-5 px-5 pb-6 sm:px-7"><ErrorOutput message={errorMessage(taskError(shownTask))} /><div className="flex flex-wrap items-center gap-2"><Button disabled={busy || hasPendingOperation || !canDeploy || decommissioning} loading={pendingAction === "create-plan"} onClick={() => { setTaskOpen(false); onCreatePlan() }}>Try again</Button><ErrorDetailsButton error={taskError(shownTask)} /></div></SheetBody></SheetContent></Sheet>}
     {operationDetails && <Sheet side="right" open={syncOpen} onOpenChange={setSyncOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Sync details</SheetTitle></SheetHeader><SheetBody className="px-5 pb-6 sm:px-7">{operationDetails}</SheetBody></SheetContent></Sheet>}
-    {activePlan?.plan.requiresApproval && <Sheet side="right" open={approvalOpen} onOpenChange={setApprovalOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Approval</SheetTitle></SheetHeader><SheetBody className="px-5 pb-6 sm:px-7"><PlanApprovalPanel record={activePlan} readOnly={planExpired} summary={approvalSummary} error={approvalError} required={requiredApprovals} approved={approvedApprovals} roles={approverRoles} members={approverMembers} workspaceId={workspaceId} onResource={(identity) => { setApprovalOpen(false); onReviewResourceChange(diffId(identity)) }} actions={approvalAction} /></SheetBody></SheetContent></Sheet>}
+    {activePlan?.plan.requiresApproval && <Sheet side="right" open={approvalOpen} onOpenChange={setApprovalOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Approval</SheetTitle></SheetHeader><SheetBody className="px-5 pb-6 sm:px-7"><PlanApprovalPanel record={activePlan} readOnly={planExpired} summary={approvalSummary} error={approvalError} required={requiredApprovals} approved={approvedApprovals} roles={approverRoles} members={approverMembers} owners={approverOwners} workspaceId={workspaceId} onResource={(identity) => { setApprovalOpen(false); onReviewResourceChange(diffId(identity)) }} actions={approvalAction} /></SheetBody></SheetContent></Sheet>}
     <Section title={title} description={description} action={plans.length > 0 && <div className="w-96 max-w-full">
       {/* Searchable: the history grows with every refresh, and the reader usually knows the date or change count. */}
       <Combobox accessibilityLabel="Select plan" value={activePlan?.id ?? ""} onValueChange={(value) => { if (value) onSelectPlan(value) }} placeholder="Search plans…" emptyMessage="No plan matches">

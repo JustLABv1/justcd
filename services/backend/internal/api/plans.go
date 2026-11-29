@@ -255,23 +255,19 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, "could not load existing approvals")
 		return
 	}
-	approvedActors := make(map[string]bool, len(activeApprovals))
 	for _, existing := range activeApprovals {
 		if existing.Approval.ActorID == currentUser(r).ID {
 			writeError(w, http.StatusConflict, "you have already approved this plan")
 			return
 		}
-		approver, userErr := s.Store.UserByID(r.Context(), existing.Approval.ActorID)
-		approverRole := ""
-		if userErr == nil {
-			approverRole, userErr = s.Store.WorkspaceRole(r.Context(), approver, app.WorkspaceID)
-		}
-		if userErr == nil && approverRole != "" && core.ApprovalRoleAllows(record.Plan, approverRole, existing.Approval.ActorID) {
-			approvedActors[existing.Approval.ActorID] = true
-		}
 	}
-	if len(approvedActors) >= required {
+	tally, _ := s.planApprovalTally(r.Context(), record.Plan, app.WorkspaceID, activeApprovals)
+	if core.ApprovalsComplete(record.Plan, tally) {
 		writeError(w, http.StatusConflict, "this plan already has all required approvals")
+		return
+	}
+	if !core.ApprovalWouldCount(record.Plan, tally, role, currentUser(r).ID) {
+		writeError(w, http.StatusForbidden, "the remaining approvals must come from application owners")
 		return
 	}
 	deletes := make([]core.Change, 0)
@@ -312,27 +308,15 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, "approval recorded, but could not reload plan approvals")
 		return
 	}
-	approvedActors = make(map[string]bool, len(activeApprovals))
-	approvalIDs := make([]string, 0, len(activeApprovals))
-	for _, existing := range activeApprovals {
-		approver, userErr := s.Store.UserByID(r.Context(), existing.Approval.ActorID)
-		approverRole := ""
-		if userErr == nil {
-			approverRole, userErr = s.Store.WorkspaceRole(r.Context(), approver, app.WorkspaceID)
-		}
-		if userErr == nil && approverRole != "" && core.ApprovalRoleAllows(record.Plan, approverRole, existing.Approval.ActorID) && !approvedActors[existing.Approval.ActorID] {
-			approvedActors[existing.Approval.ActorID] = true
-			approvalIDs = append(approvalIDs, existing.ID)
-		}
-	}
+	tally, approvalIDs := s.planApprovalTally(r.Context(), record.Plan, app.WorkspaceID, activeApprovals)
 	approvalState := "pending"
-	if len(approvedActors) >= required {
+	if core.ApprovalsComplete(record.Plan, tally) {
 		approvalState = "threshold_met"
 	}
 	s.Metrics.RecordApproval(approvalState)
 	_ = s.Store.Audit(r.Context(), currentUser(r).ID, "plan.approved", "application", app.ID, map[string]any{"planId": record.ID, "approvalId": approvalID, "digest": record.Plan.Digest, "kind": record.Plan.ApprovalKind, "deletions": len(deletes), "privilegedChanges": len(privileged), "comment": input.Comment})
-	response := map[string]any{"id": approvalID, "planId": record.ID, "planDigest": record.Plan.Digest, "expiresAt": expires, "requiredApprovals": required, "approvedApprovals": len(approvedActors), "comment": input.Comment}
-	if shouldAutoApplyApprovedPlan(app, record.Plan, len(approvedActors)) {
+	response := map[string]any{"id": approvalID, "planId": record.ID, "planDigest": record.Plan.Digest, "expiresAt": expires, "requiredApprovals": required, "approvedApprovals": tally.Total, "requiredOwnerApprovals": core.RequiredOwnerApprovalCount(record.Plan), "approvedOwnerApprovals": tally.Owners, "comment": input.Comment}
+	if shouldAutoApplyApprovedPlan(app, record.Plan, tally) {
 		operation, queueErr := s.queueApprovedAutoSync(r, app, record, approvalIDs)
 		if queueErr != nil {
 			var stale *syncer.StalePlanError
@@ -352,8 +336,8 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 
 // Approval authorizes this exact snapshot; auto-safe configuration authorizes
 // the system to queue it once all required approvals have been recorded.
-func shouldAutoApplyApprovedPlan(app store.Application, plan core.Plan, approved int) bool {
-	return (app.SyncPolicy == "auto-safe" || app.SyncPolicy == "auto") && !app.AutoSyncPaused && !app.Decommissioning && !app.ConfigurationMissing && plan.Rollback == nil && !plan.Decommission && core.RequiredApprovalCount(plan) > 0 && approved >= core.RequiredApprovalCount(plan)
+func shouldAutoApplyApprovedPlan(app store.Application, plan core.Plan, approved core.ApprovalTally) bool {
+	return (app.SyncPolicy == "auto-safe" || app.SyncPolicy == "auto") && !app.AutoSyncPaused && !app.Decommissioning && !app.ConfigurationMissing && plan.Rollback == nil && !plan.Decommission && core.RequiredApprovalCount(plan) > 0 && core.ApprovalsComplete(plan, approved)
 }
 
 func (s *Server) queueApprovedAutoSync(r *http.Request, app store.Application, record store.PlanRecord, approvalIDs []string) (store.Operation, error) {
@@ -403,12 +387,14 @@ func (s *Server) listPlanApprovals(w http.ResponseWriter, r *http.Request) {
 		Comment     string     `json:"comment"`
 		Role        string     `json:"role,omitempty"`
 		Eligible    bool       `json:"eligible"`
+		Owner       bool       `json:"applicationOwner"`
 		ExpiresAt   time.Time  `json:"expiresAt"`
 		CreatedAt   time.Time  `json:"createdAt"`
 		UsedAt      *time.Time `json:"usedAt,omitempty"`
 	}
 	approvals := make([]approvalView, 0, len(items))
 	approvedActors := make(map[string]bool, len(items))
+	var tally core.ApprovalTally
 	currentUserApproved := false
 	for _, item := range items {
 		user, userErr := s.Store.UserByID(r.Context(), item.Approval.ActorID)
@@ -428,7 +414,14 @@ func (s *Server) listPlanApprovals(w http.ResponseWriter, r *http.Request) {
 				name = email
 			}
 		}
-		approvals = append(approvals, approvalView{ID: item.ID, ActorID: item.Approval.ActorID, DisplayName: name, Email: email, Comment: item.Comment, Role: role, Eligible: eligible, ExpiresAt: item.Approval.ExpiresAt, CreatedAt: item.CreatedAt, UsedAt: item.UsedAt})
+		owner := eligible && core.IsOwnerApprover(record.Plan, role, item.Approval.ActorID)
+		approvals = append(approvals, approvalView{ID: item.ID, ActorID: item.Approval.ActorID, DisplayName: name, Email: email, Comment: item.Comment, Role: role, Eligible: eligible, Owner: owner, ExpiresAt: item.Approval.ExpiresAt, CreatedAt: item.CreatedAt, UsedAt: item.UsedAt})
+		if eligible && !approvedActors[item.Approval.ActorID] {
+			tally.Total++
+			if owner {
+				tally.Owners++
+			}
+		}
 		if eligible {
 			approvedActors[item.Approval.ActorID] = true
 			if item.Approval.ActorID == currentUser(r).ID {
@@ -437,19 +430,28 @@ func (s *Server) listPlanApprovals(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	currentRole, roleErr := s.Store.WorkspaceRole(r.Context(), currentUser(r), app.WorkspaceID)
-	canApprove := required > 0 && record.Status == "current" && time.Now().Before(record.ExpiresAt) && roleErr == nil && currentRole != "" && core.ApprovalRoleAllows(record.Plan, currentRole, currentUser(r).ID) && !currentUserApproved && len(approvedActors) < required
-	writeJSON(w, http.StatusOK, map[string]any{
-		"planId":              record.ID,
-		"planDigest":          record.Plan.Digest,
-		"approvalKind":        record.Plan.ApprovalKind,
-		"requiredApprovals":   required,
-		"approvedApprovals":   len(approvedActors),
-		"approverRoles":       record.Plan.ApproverRoles,
-		"approverUserIds":     record.Plan.ApproverUserIDs,
-		"currentUserApproved": currentUserApproved,
-		"canApprove":          canApprove,
-		"approvals":           approvals,
-	})
+	canApprove := required > 0 && record.Status == "current" && time.Now().Before(record.ExpiresAt) && roleErr == nil && currentRole != "" && core.ApprovalRoleAllows(record.Plan, currentRole, currentUser(r).ID) && !currentUserApproved && core.ApprovalWouldCount(record.Plan, tally, currentRole, currentUser(r).ID)
+	view := map[string]any{
+		"planId":                 record.ID,
+		"planDigest":             record.Plan.Digest,
+		"approvalKind":           record.Plan.ApprovalKind,
+		"requiredApprovals":      required,
+		"approvedApprovals":      tally.Total,
+		"requiredOwnerApprovals": core.RequiredOwnerApprovalCount(record.Plan),
+		"approvedOwnerApprovals": tally.Owners,
+		"approvalsComplete":      required > 0 && core.ApprovalsComplete(record.Plan, tally),
+		"approverRoles":          record.Plan.ApproverRoles,
+		"approverUserIds":        record.Plan.ApproverUserIDs,
+		"currentUserApproved":    currentUserApproved,
+		"currentUserOwner":       roleErr == nil && core.IsOwnerApprover(record.Plan, currentRole, currentUser(r).ID),
+		"canApprove":             canApprove,
+		"approvals":              approvals,
+	}
+	if record.Plan.OwnerApproval != nil {
+		view["ownerApproverIds"] = record.Plan.OwnerApproval.ApproverIDs
+		view["ownerApprovalFallback"] = record.Plan.OwnerApproval.Fallback
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) applyPlan(w http.ResponseWriter, r *http.Request) {

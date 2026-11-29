@@ -212,6 +212,7 @@ type Plan struct {
 	RequiredApprovals  int               `json:"requiredApprovals,omitempty"`
 	ApproverRoles      []string          `json:"approverRoles,omitempty"`
 	ApproverUserIDs    []string          `json:"approverUserIds,omitempty"`
+	OwnerApproval      *OwnerApproval    `json:"ownerApproval,omitempty"`
 	Rollback           *RollbackTarget   `json:"rollback,omitempty"`
 	Digest             string            `json:"digest"`
 }
@@ -386,6 +387,78 @@ type DeletionApproval struct {
 	Deletes    []Change  `json:"deletes"`
 	Privileged []Change  `json:"privileged,omitempty"`
 	ExpiresAt  time.Time `json:"expiresAt"`
+	// OwnerApproval is set by the caller after it has checked the approver's
+	// current eligibility; it is never persisted. Missing flags fail closed.
+	OwnerApproval bool `json:"-"`
+}
+
+// OwnerApproval is the application-owner part of a plan's approval rule,
+// snapshotted when the plan is built.
+type OwnerApproval struct {
+	// ApproverIDs are the application owners who may approve this plan.
+	ApproverIDs []string `json:"approverIds,omitempty"`
+	// Required is how many of the counted approvals must come from owners.
+	Required int `json:"required,omitempty"`
+	// Fallback lets workspace owners stand in for application owners when the
+	// application has too few owners to satisfy the rule.
+	Fallback bool `json:"fallback,omitempty"`
+}
+
+// IsOwnerApprover reports whether an eligible approver counts as an
+// application owner for this plan.
+func IsOwnerApprover(plan Plan, role, userID string) bool {
+	if plan.OwnerApproval == nil || userID == "" {
+		return false
+	}
+	if slices.Contains(plan.OwnerApproval.ApproverIDs, userID) {
+		return true
+	}
+	return plan.OwnerApproval.Fallback && role == "owner"
+}
+
+// RequiredOwnerApprovalCount is the number of counted approvals that must come
+// from application owners. It never exceeds the total required approvals.
+func RequiredOwnerApprovalCount(plan Plan) int {
+	if plan.OwnerApproval == nil {
+		return 0
+	}
+	return min(max(0, plan.OwnerApproval.Required), RequiredApprovalCount(plan))
+}
+
+// ApprovalTally counts distinct eligible approvals and how many came from owners.
+type ApprovalTally struct {
+	Total  int
+	Owners int
+}
+
+// Add records one eligible approval.
+func (t *ApprovalTally) Add(plan Plan, role, userID string) {
+	t.Total++
+	if IsOwnerApprover(plan, role, userID) {
+		t.Owners++
+	}
+}
+
+// ApprovalsComplete reports whether the tally satisfies both the total and the
+// application-owner requirement.
+func ApprovalsComplete(plan Plan, tally ApprovalTally) bool {
+	required := RequiredApprovalCount(plan)
+	return tally.Total >= required && tally.Owners >= RequiredOwnerApprovalCount(plan)
+}
+
+// ApprovalWouldCount reports whether one more approval from this eligible
+// approver brings the plan closer to completion. A non-owner cannot take a
+// slot that only an application owner can still fill.
+func ApprovalWouldCount(plan Plan, tally ApprovalTally, role, userID string) bool {
+	if ApprovalsComplete(plan, tally) {
+		return false
+	}
+	if IsOwnerApprover(plan, role, userID) {
+		return true
+	}
+	remaining := RequiredApprovalCount(plan) - tally.Total
+	ownersMissing := max(0, RequiredOwnerApprovalCount(plan)-tally.Owners)
+	return remaining > ownersMissing
 }
 
 // AuthorizeApply preserves the single-approval entry point for callers that
@@ -441,7 +514,10 @@ func ApprovalRoleAllows(plan Plan, role, userID string) bool {
 			return 0
 		}
 	}
-	if len(plan.ApproverRoles) == 0 && len(plan.ApproverUserIDs) == 0 && RequiredApprovalCount(plan) > 0 {
+	if IsOwnerApprover(plan, role, userID) {
+		return true
+	}
+	if len(plan.ApproverRoles) == 0 && len(plan.ApproverUserIDs) == 0 && plan.OwnerApproval == nil && RequiredApprovalCount(plan) > 0 {
 		return role == "owner"
 	}
 	for _, allowed := range plan.ApproverRoles {
@@ -485,7 +561,11 @@ func AuthorizeApplyMany(plan Plan, approvals []DeletionApproval, now time.Time) 
 		return fmt.Errorf("plan requires %d current approval(s)", required)
 	}
 	actors := make(map[string]struct{}, len(approvals))
+	owners := 0
 	for _, approval := range approvals {
+		if approval.OwnerApproval {
+			owners++
+		}
 		if approval.ActorID == "" || approval.PlanDigest != plan.Digest || !now.Before(approval.ExpiresAt) {
 			return errors.New("approval is expired or does not match this plan")
 		}
@@ -499,6 +579,9 @@ func AuthorizeApplyMany(plan Plan, approvals []DeletionApproval, now time.Time) 
 		if len(privileged) != len(approval.Privileged) || (len(privileged) > 0 && !reflect.DeepEqual(privileged, approval.Privileged)) {
 			return errors.New("approval does not match the exact cluster-scoped change set")
 		}
+	}
+	if requiredOwners := RequiredOwnerApprovalCount(plan); owners < requiredOwners {
+		return fmt.Errorf("plan requires %d current application owner approval(s)", requiredOwners)
 	}
 	return nil
 }

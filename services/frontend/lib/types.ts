@@ -23,6 +23,10 @@ export type ApprovalRule = {
   requiredApprovals: number
   approverRoles: string[]
   approverUserIds: string[]
+  /** Application owners may approve, whatever their workspace role. */
+  applicationOwners?: boolean
+  /** How many of the required approvals must come from application owners. */
+  requiredOwnerApprovals?: number
 }
 
 export type ApprovalPolicy = {
@@ -319,7 +323,27 @@ export type Application = {
   rollbackResumeAvailable?: boolean
   rollbackResumeRequiresRevision?: boolean
   approvalPolicyOverride?: ApprovalPolicyOverride
+  /** Workspace members responsible for this application. */
+  ownerIds?: string[]
+  /** "repository" when justcd.yaml defines the owners. */
+  ownersSource?: "manual" | "repository"
+  /** justcd.yaml proposes owners that wait for a decision. */
+  ownerProposalPending?: boolean
+  repositoryApprovalPolicy?: { sync: RepositoryApprovalRule; deletion: RepositoryApprovalRule }
   createdAt: string
+}
+
+export type RepositoryApprovalRule = { requiredApprovals?: number; requiredOwnerApprovals?: number; ownersOnly?: boolean }
+
+export type ApplicationOwner = { id: string; email: string; displayName: string; role: string }
+
+export type ApplicationOwnership = {
+  source: "manual" | "repository"
+  owners: ApplicationOwner[]
+  /** justcd.yaml references that matched no active workspace member. */
+  unresolved: string[]
+  canManage: boolean
+  proposal: { owners: ApplicationOwner[]; userIds: string[]; configurationCommit: string; status: "pending" | "rejected"; createdAt: string } | null
 }
 
 export type ApplicationHealthStatus = "Healthy" | "Progressing" | "Degraded" | "Suspended" | "Missing" | "Unknown" | "Partial"
@@ -508,6 +532,7 @@ export type Plan = {
   requiredApprovals?: number
   approverRoles?: string[]
   approverUserIds?: string[]
+  ownerApproval?: { approverIds?: string[]; required?: number; fallback?: boolean }
   rollback?: {
     kind: "successful_sync" | "pre_operation" | "git_revision"
     id?: string
@@ -528,6 +553,8 @@ export type PlanApproval = {
   comment?: string
   role?: string
   eligible: boolean
+  /** The approval counts as an application owner approval. */
+  applicationOwner?: boolean
   expiresAt: string
   /** When the approval was recorded. */
   createdAt?: string
@@ -543,7 +570,14 @@ export type PlanApprovalSummary = {
   approvedApprovals: number
   approverRoles: string[]
   approverUserIds: string[]
+  requiredOwnerApprovals?: number
+  approvedOwnerApprovals?: number
+  approvalsComplete?: boolean
+  ownerApproverIds?: string[]
+  /** Workspace owners stand in because the application has too few owners. */
+  ownerApprovalFallback?: boolean
   currentUserApproved: boolean
+  currentUserOwner?: boolean
   canApprove: boolean
   approvals: PlanApproval[]
 }

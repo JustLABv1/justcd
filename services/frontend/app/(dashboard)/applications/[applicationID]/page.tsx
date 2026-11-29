@@ -761,11 +761,15 @@ export default function ApplicationDetailPage() {
   const requiredApprovals = activePlan ? activePlan.plan.requiredApprovals ?? (activePlan.plan.requiresApproval ? 1 : 0) : 0
   const currentApprovalSummary = approvalSummary?.planId === activePlan?.id ? approvalSummary : null
   const approvedApprovals = currentApprovalSummary?.approvedApprovals ?? 0
-  const approvalsComplete = approvedApprovals >= requiredApprovals
+  const approvalsComplete = currentApprovalSummary?.approvalsComplete ?? approvedApprovals >= requiredApprovals
   const approverRoles = activePlan?.plan.approverRoles ?? []
   const approverUserIds = activePlan?.plan.approverUserIds ?? []
-  const displayedApproverRoles = approverRoles.length > 0 || approverUserIds.length > 0 || requiredApprovals === 0 ? approverRoles : ["owner"]
+  const displayedApproverRoles = approverRoles.length > 0 || approverUserIds.length > 0 || activePlan?.plan.ownerApproval || requiredApprovals === 0 ? approverRoles : ["owner"]
   const displayedApproverMembers = approverUserIds.map((userId) => {
+    const member = workspaceMembers.find((item) => item.id === userId)
+    return { id: userId, label: member?.displayName || member?.email || `Former member (${userId.slice(0, 8)})` }
+  })
+  const displayedApproverOwners = (activePlan?.plan.ownerApproval?.approverIds ?? []).map((userId) => {
     const member = workspaceMembers.find((item) => item.id === userId)
     return { id: userId, label: member?.displayName || member?.email || `Former member (${userId.slice(0, 8)})` }
   })
@@ -831,7 +835,7 @@ export default function ApplicationDetailPage() {
         namespaceMismatch={namespaceMismatch} kustomizeNamespace={kustomization?.namespace} onReviewNamespaceSetting={() => selectTab("settings", "render")}
         onCancelDecommission={() => void cancelDecommission()}
         aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
-        resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} />}
+        resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} onReviewOwners={() => selectTab("settings", "owners")} />}
       <Tabs value={activeTab} onValueChange={(value) => selectTab(String(value))} className="min-w-0">
         {application && <TabsList aria-label="Application views">
           {[
@@ -893,7 +897,7 @@ export default function ApplicationDetailPage() {
             selectionRecreations={selectionRecreations} onRecreationChange={setRecreation} selectionResources={selectionResources} selectionFields={selectionFields} selectionDirty={selectionDirty} onToggleResource={toggleResourceExclusion} onToggleField={toggleFieldExclusion}
             onResetSelection={() => setSelectionDraft(null)} onSaveSelection={() => void savePlanSelection()} onKeepNamespacesChange={(keep) => void keepDecommissionNamespaces(keep)}
             ignoreRules={ignoreRules} ignoreReasons={ignoreReasons} onIgnoreReasonChange={(key, reason) => setIgnoreReasons((current) => ({ ...current, [key]: reason }))} onSaveIgnore={(identity, path, reason) => void saveIgnoreRule(identity, path, reason)} onRemoveRule={removeIgnoreRule}
-            requiredApprovals={requiredApprovals} approvedApprovals={approvedApprovals} approvalsComplete={approvalsComplete} approverRoles={displayedApproverRoles} approverMembers={displayedApproverMembers} approvalSummary={currentApprovalSummary} approvalError={approvalError && approvalError.planId === activePlanId ? approvalError.cause : null}
+            requiredApprovals={requiredApprovals} approvedApprovals={approvedApprovals} approvalsComplete={approvalsComplete} approverRoles={displayedApproverRoles} approverMembers={displayedApproverMembers} approverOwners={displayedApproverOwners} approvalSummary={currentApprovalSummary} approvalError={approvalError && approvalError.planId === activePlanId ? approvalError.cause : null}
             autoApplyAfterApproval={(application.syncPolicy === "auto-safe" || application.syncPolicy === "auto") && !application.autoSyncPaused && !application.decommissioning && !activePlan?.plan.rollback && !activePlan?.plan.decommission}
             approvalComment={approvalComment} onApprovalCommentChange={setApprovalComment} onApprove={approvePlan} onApply={() => void applyPlan()} onCreatePlan={() => void createPlan()}
             operationDetails={visibleOperation && visibleOperation.planId === activePlan?.id ? operationBar(false) : undefined}
@@ -914,7 +918,7 @@ export default function ApplicationDetailPage() {
         </TabsContent>
 
         <TabsContent value="settings" keepMounted className="outline-none">
-          <SettingsTab section={settingsSection} onSectionChange={(section) => selectTab("settings", section)} schedule={<SettingsSection title="Deployment schedule" description="When deployments can start, and any freezes that take precedence."><DeploymentSchedulePanel key={application.id} scope="applications" id={application.id} canEdit={canApprove} layout="settings" /></SettingsSection>} application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} rulesLoading={pendingData.rules || pendingData.selectors} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} managedResourceCount={resources.length} deletionApprovalCount={deletionApprovalCount} prefill={ignorePrefill} onSaveRenderSettings={saveRenderSettings} onAddIgnore={addIgnore} onRemoveRule={removeIgnoreRule} onRemoveSelector={removeIgnoreSelector} onDeleteApplication={deleteApplication} onCancelDecommission={() => void cancelDecommission()} />
+          <SettingsTab section={settingsSection} onSectionChange={(section) => selectTab("settings", section)} schedule={<SettingsSection title="Deployment schedule" description="When deployments can start, and any freezes that take precedence."><DeploymentSchedulePanel key={application.id} scope="applications" id={application.id} canEdit={canApprove} layout="settings" /></SettingsSection>} application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} rulesLoading={pendingData.rules || pendingData.selectors} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} managedResourceCount={resources.length} deletionApprovalCount={deletionApprovalCount} prefill={ignorePrefill} onSaveRenderSettings={saveRenderSettings} onAddIgnore={addIgnore} onRemoveRule={removeIgnoreRule} onRemoveSelector={removeIgnoreSelector} onDeleteApplication={deleteApplication} onCancelDecommission={() => void cancelDecommission()} onOwnersChanged={() => void loadData()} />
         </TabsContent>
     </>}
       </Tabs>

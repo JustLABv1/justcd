@@ -20,6 +20,7 @@ import { PageHeading } from "@/components/ui-kit"
 import { CollectionSkeleton, LoadError } from "@/components/workspace-ui"
 import { useWorkspace, needsAttention, isApplicationHealthy } from "@/hooks/use-workspace"
 import { useWorkspaceHealth } from "@/hooks/use-workspace-health"
+import { useCurrentUser } from "@/hooks/use-current-user"
 import { useWorkspaceSelection } from "@/hooks/workspace-selection"
 import { SyncHistoryChartView } from "@/components/application/sync-history-chart"
 import { useSyncHistory } from "@/hooks/use-sync-history"
@@ -40,6 +41,7 @@ const SYNC_LIMIT = 5
 
 export default function OverviewPage() {
   const { applications, loading, error, refresh } = useWorkspace()
+  const currentUser = useCurrentUser()
   const { workspace, workspaceId } = useWorkspaceSelection()
   const health = useWorkspaceHealth(workspaceId)
   const [now, setNow] = useState(() => Date.now())
@@ -84,6 +86,9 @@ export default function OverviewPage() {
   const ranked = new Set(triage.triage?.items.map((item) => item.applicationId) ?? [])
   // Applications ranked by triage are shown there; the rest (for example stalled checks) keep the plain rows.
   const rest = [...attention, ...stalled].filter((app) => !ranked.has(app.id))
+  // Applications the user owns come first everywhere on this page.
+  const owned = new Set(currentUser ? applications.filter((app) => app.ownerIds?.includes(currentUser.id)).map((app) => app.id) : [])
+  const ownerProposals = applications.filter((app) => app.ownerProposalPending && !ranked.has(app.id) && !rest.some((item) => item.id === app.id))
   const failedLabels = { clusters: "clusters", gitSources: "Git sources", approvals: "approvals" } as const
 
   const syncHistoryData = syncHistory.result.history
@@ -109,12 +114,25 @@ export default function OverviewPage() {
       tab: attentionTab(app),
       severity: undefined,
       headline: applicationAttentionReason(app) ?? `No check ${ago(app.lastCheckedAt || app.createdAt, now)} (every ${app.pollSeconds}s expected)`,
-      next: undefined,
+      next: app.ownerProposalPending ? "justcd.yaml also proposes new owners" : undefined,
     })),
-  ]
+    ...ownerProposals.map((app) => ({
+      id: app.id,
+      name: app.name,
+      tab: "settings",
+      section: "owners",
+      severity: undefined,
+      headline: "justcd.yaml proposes new owners",
+      next: "A workspace owner or a current owner must decide",
+    })),
+  ].map((item, index) => ({ ...item, index, owned: owned.has(item.id) }))
+    // Stable: own applications first, each group keeps its ranking.
+    .sort((a, b) => Number(b.owned) - Number(a.owned) || a.index - b.index)
+  const ownedAttention = attentionItems.filter((item) => item.owned).length
   const visibleAttention = attentionItems.slice(0, ATTENTION_LIMIT)
+  const approvals = [...health.approvals].sort((a, b) => Number(Boolean(b.applicationOwner) || owned.has(b.applicationId)) - Number(Boolean(a.applicationOwner) || owned.has(a.applicationId)))
   const urgent = attentionItems.some((item) => item.severity === "critical" || item.severity === "high")
-  const appHref = (id: string, tab = "overview") => `/applications/${encodeURIComponent(id)}${tab !== "overview" ? `?tab=${tab}` : ""}`
+  const appHref = (id: string, tab = "overview", section?: string) => `/applications/${encodeURIComponent(id)}${tab !== "overview" ? `?tab=${tab}${section ? `&section=${section}` : ""}` : ""}`
   const failedSyncs = syncHistoryData ? {
     failed: syncSummary!.failed,
     total: syncSummary!.total,
@@ -184,7 +202,7 @@ export default function OverviewPage() {
                   {attentionItems.length > 0 && <Badge variant={urgent ? "destructive" : "warning"} size="sm">{attentionItems.length}</Badge>}
                 </Frame.Title>
                 {/* With a handful of rows the AI summary only restates one of them; it earns its place on a longer list. */}
-                <Frame.Description>{triage.triage?.source === "ai" && triage.triage.summary && attentionItems.length > 3 ? triage.triage.summary : "Most important first."}</Frame.Description>
+                <Frame.Description>{triage.triage?.source === "ai" && triage.triage.summary && attentionItems.length > 3 ? triage.triage.summary : ownedAttention > 0 ? `Your applications first (${ownedAttention}), then the most important.` : "Most important first."}</Frame.Description>
                 <Frame.Action><TriageStatus triage={triage.triage} starting={triage.starting} onRun={() => void triage.run()} /></Frame.Action>
               </Frame.Header>
               <Frame.Panel>
@@ -192,8 +210,8 @@ export default function OverviewPage() {
                   const destructive = item.severity === "critical" || item.severity === "high"
                   return (
                     <AttentionRow key={item.id} tone={destructive ? "destructive" : "warning"} icon={destructive ? Alert02Icon : AlertCircleIcon}
-                      title={<span className="flex flex-wrap items-center gap-2"><Link href={appHref(item.id)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{item.name}</Link>{item.severity && <Badge variant={severityVariant[item.severity]} size="sm">{severityLabel[item.severity]}</Badge>}</span>}
-                      actions={<Button size="sm" variant="outline" nativeButton={false} render={<Link href={appHref(item.id, item.tab)} />}>{tabActions[item.tab] ?? tabActions.overview}</Button>}>
+                      title={<span className="flex flex-wrap items-center gap-2"><Link href={appHref(item.id)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{item.name}</Link>{item.severity && <Badge variant={severityVariant[item.severity]} size="sm">{severityLabel[item.severity]}</Badge>}{item.owned && <Badge variant="secondary" size="sm">Your app</Badge>}</span>}
+                      actions={<Button size="sm" variant="outline" nativeButton={false} render={<Link href={appHref(item.id, item.tab, "section" in item ? item.section : undefined)} />}>{"section" in item ? "Review owners" : tabActions[item.tab] ?? tabActions.overview}</Button>}>
                       <p className="text-sm text-muted-foreground"><span className="text-foreground">{item.headline}</span>{item.next && <> · {item.next}</>}</p>
                     </AttentionRow>
                   )
@@ -222,15 +240,19 @@ export default function OverviewPage() {
                     <Frame.Action><FrameLink href="/approvals">Open inbox</FrameLink></Frame.Action>
                   </Frame.Header>
                   <Frame.Panel>
-                    {health.approvals.slice(0, 4).map((item) => (
-                      <LinkRow key={item.planId} href={appHref(item.applicationId, "changes")}>
-                        <Frame.Content>
-                          <Frame.Title as="p">{item.applicationName}</Frame.Title>
-                          <Frame.Description>{item.changeCount} change{item.changeCount === 1 ? "" : "s"} · {item.approvedApprovals}/{item.requiredApprovals} approvals · {ago(item.createdAt, now)}</Frame.Description>
-                        </Frame.Content>
-                        {item.deletions.length > 0 && <Frame.Actions><Badge variant="destructive" size="sm">{item.deletions.length} deletion{item.deletions.length === 1 ? "" : "s"}</Badge></Frame.Actions>}
-                      </LinkRow>
-                    ))}
+                    {approvals.slice(0, 4).map((item) => {
+                      const yours = Boolean(item.applicationOwner) || owned.has(item.applicationId)
+                      const ownersNeeded = Math.max(0, (item.requiredOwnerApprovals ?? 0) - (item.approvedOwnerApprovals ?? 0))
+                      return (
+                        <LinkRow key={item.planId} href={appHref(item.applicationId, "changes")}>
+                          <Frame.Content>
+                            <Frame.Title as="p" className="flex flex-wrap items-center gap-2">{item.applicationName}{yours && <Badge variant="secondary" size="sm">Your app</Badge>}</Frame.Title>
+                            <Frame.Description>{item.changeCount} change{item.changeCount === 1 ? "" : "s"} · {item.approvedApprovals}/{item.requiredApprovals} approvals{ownersNeeded > 0 ? ` · ${ownersNeeded} from owners needed` : ""} · {ago(item.createdAt, now)}</Frame.Description>
+                          </Frame.Content>
+                          {item.deletions.length > 0 && <Frame.Actions><Badge variant="destructive" size="sm">{item.deletions.length} deletion{item.deletions.length === 1 ? "" : "s"}</Badge></Frame.Actions>}
+                        </LinkRow>
+                      )
+                    })}
                   </Frame.Panel>
                 </Frame>
               )}

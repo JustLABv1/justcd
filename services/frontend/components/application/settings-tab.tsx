@@ -4,6 +4,7 @@ import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
 import { ApplicationNotificationSettings } from "@/components/application-notification-settings"
+import { ApplicationOwnerSettings } from "@/components/application-owner-settings"
 import { useState, type ReactNode } from "react"
 import { RowActions } from "@/components/action-menu"
 import type { IgnorePrefill, NewIgnore } from "@/components/application/helpers"
@@ -88,7 +89,7 @@ function SourceSettings({ application, canApprove }: { application: Application;
   </SettingsPanel>
 }
 
-export function SettingsTab({ application, kustomization, kustomizationError, canApprove, busy, hasPendingOperation, pendingAction, rulesLoading, ignoreRules, ignoreSelectors, managedResourceCount, deletionApprovalCount, prefill, onSaveRenderSettings, onAddIgnore, onRemoveRule, onRemoveSelector, onDeleteApplication, onCancelDecommission, schedule, section, onSectionChange }: {
+export function SettingsTab({ application, kustomization, kustomizationError, canApprove, busy, hasPendingOperation, pendingAction, rulesLoading, ignoreRules, ignoreSelectors, managedResourceCount, deletionApprovalCount, prefill, onSaveRenderSettings, onAddIgnore, onRemoveRule, onRemoveSelector, onDeleteApplication, onCancelDecommission, onOwnersChanged, schedule, section, onSectionChange }: {
   application: Application
   kustomization: { namespace: string; commit: string } | null
   kustomizationError: unknown | null
@@ -109,6 +110,8 @@ export function SettingsTab({ application, kustomization, kustomizationError, ca
   onRemoveSelector: (selector: IgnoreSelector) => Promise<void>
   onDeleteApplication: (resourcePolicy: string) => Promise<void>
   onCancelDecommission: () => void
+  /** Owners changed; current plans became stale. */
+  onOwnersChanged?: () => void
   /** Deployment schedule section. */
   schedule?: ReactNode
   /** The open settings section; empty selects the first. */
@@ -155,6 +158,7 @@ export function SettingsTab({ application, kustomization, kustomizationError, ca
 
   const sections: { id: string; label: string; node: ReactNode }[] = [
     { id: "source", label: "Source", node: <SourceSettings application={application} canApprove={canApprove} /> },
+    { id: "owners", label: "Owners", node: <ApplicationOwnerSettings key={application.id} applicationId={application.id} workspaceId={application.workspaceId} onChanged={onOwnersChanged} /> },
     ...(application.renderer === "kustomize" ? [{ id: "render", label: "Render settings", node: <RenderSettings application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} saving={pendingAction === "render-settings"} onSave={onSaveRenderSettings} /> }] : []),
     { id: "exclusions", label: "Ignored resources", node: <ExclusionList application={application} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} loading={rulesLoading} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} onAdd={() => setAddOpen(true)} onRemoveRule={onRemoveRule} onRemoveSelector={onRemoveSelector} /> },
     ...(schedule ? [{ id: "schedule", label: "Deployment schedule", node: schedule }] : []),

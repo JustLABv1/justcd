@@ -145,7 +145,7 @@ const navRailVariants = tv({
       'group-data-[collapsed]/nav-rail:flex-col group-data-[collapsed]/nav-rail:gap-1 group-data-[collapsed]/nav-rail:pb-0',
     ],
     brand: [
-      'group/brand flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-1.5 py-1 text-start outline-none',
+      'group/brand flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-start outline-none',
       'transition-colors duration-150',
       'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
       'group-data-[collapsed]/nav-rail:flex-none group-data-[collapsed]/nav-rail:justify-center group-data-[collapsed]/nav-rail:gap-0 group-data-[collapsed]/nav-rail:px-0',
@@ -178,7 +178,7 @@ const navRailVariants = tv({
       'group-data-[collapsed]/nav-rail:opacity-100',
     ],
     item: [
-      'group/item relative z-10 flex h-10 w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-sm font-medium outline-none select-none',
+      'group/item relative z-10 flex h-10 w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium outline-none select-none',
       'text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground',
       'data-active:text-foreground data-active:hover:bg-foreground/[0.03]',
       'data-[holding]:text-foreground data-[holding]:hover:bg-foreground/[0.03]',
@@ -275,7 +275,7 @@ const navRailVariants = tv({
     // One pill for the whole rail. The accent is its own small bar so the fill
     // can stay a tint rather than a solid block of colour.
     indicator: [
-      'pointer-events-none absolute top-(--indicator-y) left-(--indicator-x) z-0 h-(--indicator-h) w-(--indicator-w) rounded-[10px]',
+      'pointer-events-none absolute top-(--indicator-y) left-(--indicator-x) z-0 h-(--indicator-h) w-(--indicator-w) rounded-lg',
       // JustCD change: the tint alone marks the current page. The registry version added a ring
       // and an accent bar, three indicators for one state.
       'bg-primary/[0.14] opacity-0',

@@ -191,7 +191,7 @@ const sheetVariants = tv({
     slidesContent: 'flex flex-col gap-3 px-3',
     // 20px is the sheet's 32 less the 12px it is set in by: one corner, two curves.
     slide: [
-      'relative shrink-0 overflow-hidden rounded-[20px] bg-muted',
+      'relative shrink-0 overflow-hidden rounded-xl bg-muted',
       '[&>img]:size-full [&>img]:object-cover [&>video]:size-full [&>video]:object-cover',
       // A hairline over the picture, so a photo keeps an edge on a sheet of its own colour.
       "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-foreground/[0.08] after:content-['']",
@@ -200,7 +200,7 @@ const sheetVariants = tv({
     slideRow: 'grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-2.5',
     slideNumber: 'pt-1 text-end text-xs font-medium tabular-nums text-muted-foreground',
     slideButton: [
-      'group/slide block w-full cursor-pointer rounded-[14px] text-start outline-none transition-shadow duration-150',
+      'group/slide block w-full cursor-pointer rounded-lg text-start outline-none transition-shadow duration-150',
       'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover',
     ],
     // No blur behind it: a filter over a scrolling picture repaints on every frame.
@@ -236,7 +236,7 @@ const sheetVariants = tv({
         viewport:
           'items-end justify-center px-(--sheet-gap) pt-12 pb-[max(var(--sheet-gap),env(safe-area-inset-bottom))]',
         popup: [
-          'max-h-full w-full max-w-lg origin-[50%_0] rounded-[32px]',
+          'max-h-full w-full max-w-lg origin-[50%_0] rounded-2xl',
           '[transform:translateY(calc(var(--drawer-swipe-movement-y,0px)-var(--sheet-push)))_scale(var(--sheet-scale))]',
           'data-starting-style:[transform:translateY(calc(100%+var(--sheet-gap)+2rem))]',
           'data-ending-style:[transform:translateY(calc(100%+var(--sheet-gap)+2rem))]',
@@ -248,7 +248,7 @@ const sheetVariants = tv({
         viewport:
           'items-start justify-center px-(--sheet-gap) pb-12 pt-[max(var(--sheet-gap),env(safe-area-inset-top))]',
         popup: [
-          'max-h-full w-full max-w-lg origin-[50%_100%] rounded-[32px]',
+          'max-h-full w-full max-w-lg origin-[50%_100%] rounded-2xl',
           '[transform:translateY(calc(var(--drawer-swipe-movement-y,0px)+var(--sheet-push)))_scale(var(--sheet-scale))]',
           'data-starting-style:[transform:translateY(calc(-100%-var(--sheet-gap)-2rem))]',
           'data-ending-style:[transform:translateY(calc(-100%-var(--sheet-gap)-2rem))]',
@@ -257,7 +257,7 @@ const sheetVariants = tv({
       left: {
         viewport: 'items-stretch justify-start p-(--sheet-gap)',
         popup: [
-          'h-full w-[min(24rem,calc(100vw-2*var(--sheet-gap)))] origin-[100%_50%] rounded-[28px]',
+          'h-full w-[min(24rem,calc(100vw-2*var(--sheet-gap)))] origin-[100%_50%] rounded-2xl',
           '[transform:translateX(calc(var(--drawer-swipe-movement-x,0px)+var(--sheet-push)))_scale(var(--sheet-scale))]',
           'data-starting-style:[transform:translateX(calc(-100%-var(--sheet-gap)-2rem))]',
           'data-ending-style:[transform:translateX(calc(-100%-var(--sheet-gap)-2rem))]',
@@ -266,7 +266,7 @@ const sheetVariants = tv({
       right: {
         viewport: 'items-stretch justify-end p-(--sheet-gap)',
         popup: [
-          'h-full w-[min(24rem,calc(100vw-2*var(--sheet-gap)))] origin-[0_50%] rounded-[28px]',
+          'h-full w-[min(24rem,calc(100vw-2*var(--sheet-gap)))] origin-[0_50%] rounded-2xl',
           '[transform:translateX(calc(var(--drawer-swipe-movement-x,0px)-var(--sheet-push)))_scale(var(--sheet-scale))]',
           'data-starting-style:[transform:translateX(calc(100%+var(--sheet-gap)+2rem))]',
           'data-ending-style:[transform:translateX(calc(100%+var(--sheet-gap)+2rem))]',
@@ -1178,7 +1178,7 @@ function SheetSlide({
         ? 'h-[calc(100cqh-0.75rem)] snap-center'
         : // In a column a slide sits on the sheet's own colour, so it takes the
           // theme's border as a real edge, and a shadow to stand off the sheet.
-          'aspect-(--slide-aspect) rounded-[14px] shadow-xs ring-1 ring-border transition-shadow duration-150 after:hidden',
+          'aspect-(--slide-aspect) rounded-lg shadow-xs ring-1 ring-border transition-shadow duration-150 after:hidden',
       !slides.snap && !selected && slides.pressable && 'group-hover/slide:ring-foreground/25',
       // Chosen in a column: a ring in the info colour, the theme's colour for
       // something switched on, clear of the slide's edge.

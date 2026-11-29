@@ -215,7 +215,7 @@ export function PlanReview({
     return (
       <section aria-label="Resource review" className="min-w-0 space-y-4">
         {renderApprovalReview?.(reviewIdentity)}
-        <div className="space-y-3 rounded-[26px] bg-muted/60 p-4 ring-1 ring-foreground/[0.06] dark:bg-muted/40 dark:ring-foreground/10">
+        <div className="space-y-3 rounded-2xl bg-muted/60 p-4 ring-1 ring-foreground/[0.06] dark:bg-muted/40 dark:ring-foreground/10">
           {(canvasHeader || plan?.policyEvaluation) && (
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
               {canvasHeader}
@@ -286,7 +286,7 @@ export function PlanReview({
         <ReviewNavigation open={navigatorOpen} onOpenChange={setNavigatorOpen}>
         <nav
           aria-label="Plan resources"
-          className="flex h-full min-h-0 min-w-0 flex-col gap-3 rounded-[20px] bg-popover p-3 text-popover-foreground shadow-[0_10px_30px_-12px_rgb(0_0_0/0.3)] ring-1 ring-foreground/10"
+          className="flex h-full min-h-0 min-w-0 flex-col gap-3 rounded-xl bg-popover p-3 text-popover-foreground shadow-[0_10px_30px_-12px_rgb(0_0_0/0.3)] ring-1 ring-foreground/10"
         >
           <Input
             aria-label="Search plan resources and diff text"

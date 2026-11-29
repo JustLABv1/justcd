@@ -198,8 +198,14 @@ Filters; Cards or a Table; Pagination; empty state with no container.
 **Detail** (Application): `PageHeading` with status; attention digest if needed; `Tabs`; each tab is
 sections on the canvas.
 
-**Dashboard** (Home): a Kpi row; attention digest; further digests (waiting for review, recent
-syncs) as Frames in the side column; one chart.
+**Dashboard** (Home): one `Kpi.Group` strip (applications, approvals, failed syncs, connections;
+no figure the attention digest already counts); attention digest (2/3) beside further digests
+(waiting for review, recent syncs) as Frames in the side column (1/3); Delivery as one `Section surface`
+holding a `Kpi.Group`; then the chart and the AI digest side by side. A zero or empty figure is muted.
+
+**Radius**: `--radius` is 6px. Controls use `rounded-lg` (6px) or smaller, surfaces (Card, Frame, Kpi,
+groups, dialogs) `rounded-2xl` (10px). Do not hard-code pixel radii; a surface inset in a padded shell
+takes the shell's radius less its padding.
 
 **Settings** (Instance, Workspace, Connections, Application settings): `SettingsLayout`; sections
 with the heading on the canvas; rows in one Card; records as a stack of Cards;

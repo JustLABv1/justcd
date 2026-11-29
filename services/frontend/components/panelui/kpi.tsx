@@ -87,8 +87,8 @@ const kpiVariants = tv({
   variants: {
     surface: {
       true: {
-        root: 'rounded-3xl border bg-card p-5 text-card-foreground dark:border-foreground/10',
-        group: 'rounded-3xl border bg-card p-5 text-card-foreground dark:border-foreground/10',
+        root: 'rounded-2xl border bg-card p-5 text-card-foreground dark:border-foreground/10',
+        group: 'rounded-2xl border bg-card p-5 text-card-foreground dark:border-foreground/10',
       },
     },
     color: {

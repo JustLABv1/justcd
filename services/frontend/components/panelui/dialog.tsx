@@ -147,8 +147,8 @@ const dialogVariants = tv({
        */
       inset: {
         shell:
-          'rounded-[38px] bg-[color-mix(in_oklab,var(--popover),black_5%)] p-2 shadow-xl ring-1 ring-foreground/[0.06] dark:bg-[color-mix(in_oklab,var(--popover),black_14%)]',
-        panel: 'overflow-hidden rounded-[30px] bg-popover shadow-xs',
+          'rounded-2xl bg-[color-mix(in_oklab,var(--popover),black_5%)] p-2 shadow-xl ring-1 ring-foreground/[0.06] dark:bg-[color-mix(in_oklab,var(--popover),black_14%)]',
+        panel: 'overflow-hidden rounded-sm bg-popover shadow-xs',
         header: 'px-5 pb-3 pt-5',
         body: 'first:pt-5',
         bodyContent: 'px-5 pb-5',
@@ -157,7 +157,7 @@ const dialogVariants = tv({
         footer: 'gap-3 px-[10px] pb-0.5 pt-2.5 *:h-11 *:min-w-0 *:flex-1 *:rounded-full',
       },
       plain: {
-        shell: 'overflow-hidden rounded-[28px] border bg-popover shadow-xl',
+        shell: 'overflow-hidden rounded-2xl border bg-popover shadow-xl',
         header: 'px-6 pb-4 pt-6',
         body: 'first:pt-6',
         bodyContent: 'px-6 pb-6',

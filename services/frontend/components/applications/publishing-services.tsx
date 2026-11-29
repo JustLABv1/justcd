@@ -84,6 +84,7 @@ export function PublishingServicesPicker({
   onChange,
   password,
   onPasswordChange,
+  embedded = false,
 }: {
   /** Kept for the settings preview; the card layout is identical. */
   preview?: boolean
@@ -92,6 +93,8 @@ export function PublishingServicesPicker({
   onChange: (value: ServiceSelection) => void
   password?: string
   onPasswordChange?: (value: string) => void
+  /** Inside a wizard step card: the option cards only, without a section of their own. */
+  embedded?: boolean
 }) {
   if (
     !options?.databaseName &&
@@ -110,11 +113,7 @@ export function PublishingServicesPicker({
   const dbProblems = databaseProblems(options, value, password)
   const dbName = value.databaseConfig?.name ?? database?.databaseName ?? "app"
   const dbUser = value.databaseConfig?.username ?? database?.username ?? "app"
-  return (
-    <PublishingSection
-      title="Database and application secrets"
-      description="Turn on what your app needs. Select a card to adjust its settings; infrastructure and access boundaries stay controlled by the profile."
-    >
+  const cards = (
       <div className="grid gap-3">
         {options.databaseName && (
           <FeatureCard
@@ -364,6 +363,14 @@ export function PublishingServicesPicker({
           </FeatureCard>
         )}
       </div>
+  )
+  if (embedded) return cards
+  return (
+    <PublishingSection
+      title="Database and application secrets"
+      description="Turn on what your app needs. Select a card to adjust its settings; infrastructure and access boundaries stay controlled by the profile."
+    >
+      {cards}
     </PublishingSection>
   )
 }

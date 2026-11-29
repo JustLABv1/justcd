@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/justlab/justcd/services/backend/internal/justscan"
+	"github.com/justlab/justcd/services/backend/internal/notifications"
 	"github.com/justlab/justcd/services/backend/internal/publishing"
 	"github.com/justlab/justcd/services/backend/internal/security"
 )
@@ -37,6 +39,9 @@ type Config struct {
 	// directory and "off" disables the cache.
 	GitCacheDir string
 	JustScanURL string
+	// NotificationAllowedNetworks lets notification delivery reach these private networks, such as a
+	// self-hosted Mattermost. Public addresses are always allowed; everything else stays blocked.
+	NotificationAllowedNetworks []netip.Prefix
 }
 
 type Observability struct {
@@ -65,6 +70,10 @@ func Load() (Config, error) {
 	}
 	cfg.PublicURL = strings.TrimRight(value("JUSTCD_PUBLIC_URL", "http://localhost:8080"), "/")
 	cfg.FrontendURL = strings.TrimRight(value("JUSTCD_FRONTEND_URL", "http://localhost:3000"), "/")
+	cfg.NotificationAllowedNetworks, err = notifications.ParseAllowedNetworks(os.Getenv("JUSTCD_NOTIFICATION_ALLOWED_NETWORKS"))
+	if err != nil {
+		return Config{}, errors.New("JUSTCD_NOTIFICATION_ALLOWED_NETWORKS must be a comma-separated list of IP addresses or CIDR prefixes")
+	}
 	cfg.JustScanURL = strings.TrimSpace(os.Getenv("JUSTCD_JUSTSCAN_URL"))
 	if cfg.JustScanURL != "" {
 		endpoint, err := justscan.ParseServer(cfg.JustScanURL)

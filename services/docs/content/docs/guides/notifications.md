@@ -24,7 +24,7 @@ Generic webhooks receive JSON with `schemaVersion: 1`, immutable `id`, `type`, `
 
 The worker claims rows with PostgreSQL locks and `SKIP LOCKED`, so replicas cannot simultaneously deliver the same row. Delivery is **at least once**: a crash after the provider accepted a request but before commit can resend it. Deduplicate using `Idempotency-Key` (the immutable delivery ID) or the email `Message-ID`; the event ID is also supplied. Integrations that do not honor these identifiers can display duplicates.
 
-HTTPS providers use a 15-second timeout, certificate verification, no redirects, and DNS address checks that deny private, loopback, and link-local networks. SMTP requires STARTTLS with certificate verification (normally port 587), supports username/password authentication and multiple recipients, and has a 15-second connection deadline. Use a reachable trusted SMTP relay. Notification endpoints are owner-selected outbound destinations; restrict network egress at deployment level as well.
+HTTPS providers use a 15-second timeout, certificate verification, no redirects, and DNS address checks that deny private, loopback, and link-local networks. To reach a self-hosted endpoint such as an internal Mattermost server, set `JUSTCD_NOTIFICATION_ALLOWED_NETWORKS` to a comma-separated list of IP addresses or CIDR prefixes (for example `10.20.0.0/16,192.168.1.15`). Only those networks are opened in addition to public addresses; HTTPS and certificate verification still apply, so add an internal CA to the system trust store (or `SSL_CERT_FILE`) when needed. SMTP requires STARTTLS with certificate verification (normally port 587), supports username/password authentication and multiple recipients, and has a 15-second connection deadline. Use a reachable trusted SMTP relay. Notification endpoints are owner-selected outbound destinations; restrict network egress at deployment level as well.
 
 HTTP 408, 429, 5xx and transport errors retry; other non-2xx responses are terminal. SMTP 4xx/network errors retry; 5xx and TLS setup failures are terminal. Five attempts maximum, with 30s, 60s, 120s and 240s delays before subsequent attempts. Status, attempt number/time, HTTP status and a safe result code are stored and audited. Provider response bodies and error text are never stored or logged. Disabling cancels queued deliveries; re-enabling applies to new events. Deleting removes the destination and its delivery history; audit events remain.
 
@@ -32,7 +32,7 @@ HTTP 408, 429, 5xx and transport errors retry; other non-2xx responses are termi
 
 Generic webhooks support POST, PUT or PATCH, a JSON header map and an optional JSON body template. Managed signature/idempotency/transport headers cannot be overridden. Secrets in headers (for example GitLab `PRIVATE-TOKEN`) are encrypted with the rest of the configuration.
 
-Templates use `{{event}}` for raw versioned JSON and `{{id}}`, `{{type}}`, `{{severity}}`, `{{url}}`, `{{workspaceId}}`, `{{applicationId}}`, `{{resourceId}}` for JSON-escaped scalar values. Do not surround these scalar placeholders with quotes. Example GitLab issue body:
+Templates use `{{event}}` for raw versioned JSON and `{{id}}`, `{{type}}`, `{{severity}}`, `{{url}}`, `{{workspaceId}}`, `{{applicationId}}`, `{{resourceId}}` for scalar values. Outside a JSON string a placeholder becomes a complete JSON value; inside a string it is inserted escaped, so text can be composed, for example `{"text": "JustCD {{type}} ({{severity}}): {{url}}"}`. Example GitLab issue body:
 
 ```json
 {"title": {{type}}, "description": {{url}}, "labels": "justcd"}
@@ -46,7 +46,7 @@ v1=<hex HMAC-SHA256(signingSecret, timestamp + "." + exact_request_body)>
 
 Custom receivers should verify the HMAC in constant time, reject old timestamps (for example outside five minutes), and persist the idempotency key before creating an external record. Slack/Teams may ignore these additional headers.
 
-API routes live under `/api/v1/workspaces/{workspaceID}/notifications`: GET/POST collection, PUT/DELETE `/{destinationID}`, POST `/{destinationID}/test`, GET `/activity`. The test endpoint returns 202 with its event ID; refresh activity for the result. Destinations accept name/provider/enabled/events/minimumSeverity and a write-only `config` object. Email config uses smtpHost/smtpPort/from/to/username/password; Slack/Teams/webhook config uses url/signingSecret/method/headers/body; Telegram config uses botToken/chatId/messageThreadId.
+API routes live under `/api/v1/workspaces/{workspaceID}/notifications`: GET/POST collection, PUT/DELETE `/{destinationID}`, POST `/{destinationID}/test`, GET `/activity`. The test endpoint returns 202 with its event ID; refresh activity for the result. Destinations accept name/provider/enabled/events/minimumSeverity and a write-only `config` object. Email config uses smtpHost/smtpPort/from/to/username/password; Mattermost config uses url/channel/senderName and an optional signingSecret; Slack/Teams/webhook config uses url/signingSecret/method/headers/body; Telegram config uses botToken/chatId/messageThreadId.
 
 Run backend unit tests and PostgreSQL integration tests (including `TestIntegrationNotifications`) with `JUSTCD_E2E_DATABASE_URL` set to a disposable database. Tests cover all six event triggers, owner authorization, CSRF, secret exclusion, formatting, signatures, retry identity and bounds, delivery observability, disabled destinations, deletion, and provider/network failures.
 
@@ -61,6 +61,10 @@ Each application starts with **Inherit workspace defaults**. Workspace owners ca
 A workspace-disabled destination stays disabled even when selected by an application. New policies apply to future events and cancel queued deliveries that no longer match; they do not replay old events or interrupt a request already in flight. Switching back to inheritance restores current workspace defaults. Deleted destinations do not silently fall back to other channels: edit the application's custom routing to select a replacement. Changes require owner authorization and CSRF, and commit an audit event with the policy.
 
 GET/PUT `/api/v1/applications/{applicationID}/notifications` reads or changes `{mode, destinationIds, events, minimumSeverity}`. The read response contains `policy`, secret-free workspace `destinations`, and `managedByGit`. Updating a Git-managed policy returns HTTP 409 with instructions to edit `spec.notifications` in Git. Mode is `inherit`, `custom`, or `disabled`; custom mode requires at least one valid destination in the same workspace and at least one event. Test delivery remains a destination connectivity test and bypasses application policy.
+
+## Mattermost
+
+Choose **Mattermost** and paste an incoming webhook URL (**Integrations → Incoming Webhooks** in Mattermost). JustCD posts Markdown text with the event type, severity, application/workspace IDs, a JustCD link, and the event ID. Optional channel and display name overrides are only honored when the webhook does not lock them. The webhook URL is the credential and is encrypted; a signing secret is optional. Self-hosted servers on private networks additionally need `JUSTCD_NOTIFICATION_ALLOWED_NETWORKS` (see above); otherwise deliveries fail with `transport_failed`.
 
 ## Telegram
 

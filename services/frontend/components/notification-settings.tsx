@@ -94,7 +94,11 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
     const timer = window.setInterval(refresh, 5000)
     return () => window.clearInterval(timer)
   }, [reload])
-  async function act(action: () => Promise<unknown>, message: string, rethrow = false) {
+  async function act(
+    action: () => Promise<unknown>,
+    message: string,
+    rethrow = false
+  ) {
     setBusy(true)
     setError("")
     setNotice("")
@@ -140,13 +144,20 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
                 username: config.username,
                 password: config.password,
               }
-            : {
-                url: config.url,
-                signingSecret: config.signingSecret,
-                method: config.method ?? "POST",
-                headers: JSON.parse(config.headers || "{}"),
-                body: config.body,
-              }
+            : draft.provider === "mattermost"
+              ? {
+                  url: config.url,
+                  signingSecret: config.signingSecret || undefined,
+                  channel: config.channel || undefined,
+                  senderName: config.senderName || undefined,
+                }
+              : {
+                  url: config.url,
+                  signingSecret: config.signingSecret,
+                  method: config.method ?? "POST",
+                  headers: JSON.parse(config.headers || "{}"),
+                  body: config.body,
+                }
         : undefined
       await api(draft.id ? `${base}/${draft.id}` : base, {
         method: draft.id ? "PUT" : "POST",
@@ -182,7 +193,7 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
     <>
       <SettingsSection
         title="Notifications"
-        description="Workspace defaults for Slack, Teams, Telegram, email and webhooks. Applications can override their routing, events and severity."
+        description="Workspace defaults for Slack, Mattermost, Teams, Telegram, email and webhooks. Applications can override their routing, events and severity."
       >
         <div className="space-y-3">
           <SettingsGroup>
@@ -377,12 +388,17 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
               ariaLabel="Provider"
               value={draft.provider}
               disabled={busy || (!!draft.id && !replace)}
-              items={["slack", "teams", "telegram", "email", "webhook"].map(
-                (value) => ({
-                  value,
-                  label: value,
-                })
-              )}
+              items={[
+                "slack",
+                "mattermost",
+                "teams",
+                "telegram",
+                "email",
+                "webhook",
+              ].map((value) => ({
+                value,
+                label: value,
+              }))}
               onValueChange={(provider) => {
                 setDraft({ ...draft, provider })
                 setConfig({})
@@ -451,6 +467,23 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
                 <p className="text-sm text-muted-foreground">
                   Add your bot to the target chat and grant permission to send
                   messages. Use a topic ID for forum groups.
+                </p>
+              </>
+            ) : draft.provider === "mattermost" ? (
+              <>
+                {field("url", "Incoming webhook URL", true, true)}
+                {field("channel", "Channel override (optional)")}
+                {field("senderName", "Display name override (optional)")}
+                {field(
+                  "signingSecret",
+                  "Signing secret (optional, at least 32 characters)",
+                  true
+                )}
+                <p className="text-sm text-muted-foreground">
+                  Create an incoming webhook under Integrations in Mattermost.
+                  Overrides only apply when the webhook allows them. For a
+                  self-hosted server on a private network, add its address to
+                  JUSTCD_NOTIFICATION_ALLOWED_NETWORKS.
                 </p>
               </>
             ) : draft.provider === "email" ? (
@@ -543,7 +576,9 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
       </AppDialog>
       <ConfirmDisclosure
         open={!!deleting}
-        onOpenChange={(open) => { if (!open) setDeleting(null) }}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null)
+        }}
         title="Delete destination"
         description="This removes the destination, queued deliveries and its delivery history."
         confirmLabel="Delete destination"
@@ -551,10 +586,14 @@ export function NotificationSettings({ workspaceId }: { workspaceId: string }) {
         confirmDisabled={busy}
         onConfirm={async () => {
           if (!deleting) return
-          await act(async () => {
-            await apiDelete(`${base}/${deleting.id}`)
-            setDeleting(null)
-          }, "Destination deleted.", true)
+          await act(
+            async () => {
+              await apiDelete(`${base}/${deleting.id}`)
+              setDeleting(null)
+            },
+            "Destination deleted.",
+            true
+          )
         }}
       />
     </>

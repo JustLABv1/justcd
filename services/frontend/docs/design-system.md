@@ -173,7 +173,9 @@ key-value pairs is always wrong.
 
 All AI UI comes from `components/ai/ai-mark.tsx` and `components/ai-assistant.tsx`:
 
-- `AIMark` is the only AI glyph: a filled four-point star in `text-muted-foreground`. No other sparkle or wand icons.
+- `AIMark` is the only AI glyph: a filled four-point star in the AI gradient (`--ai-from` to `--ai-to`,
+  violet to blue). The gradient belongs to the mark alone: never colour AI text, buttons or surfaces
+  with it. No other sparkle or wand icons.
 - `AIButton` is every action that runs the model: outline, small, the mark, a short verb ("Rank",
   "Write summary", "Explain"). Do not add "with AI"; the mark says it.
 - `AIInsight` is AI-written prose inside a surface: the mark, the text, then model, age and staleness.

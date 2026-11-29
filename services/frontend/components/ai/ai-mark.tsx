@@ -1,18 +1,27 @@
 "use client"
 
-import type { ComponentProps, ReactNode } from "react"
+import { useId, type ComponentProps, type ReactNode } from "react"
 import { Button, type ButtonProps } from "@/components/panelui/button"
 import { ago } from "@/lib/relative-time"
 import { cn } from "@/lib/utils"
 
 /**
- * The one mark for AI-written content and AI actions: a single filled four-point star.
- * Filled, so it reads as a signature next to the outline icons rather than one more tool.
+ * The one mark for AI-written content and AI actions: a single filled four-point star in the AI gradient.
+ * Filled and coloured, so it reads as a signature next to the outline icons rather than one more tool.
  */
 export function AIMark({ className, ...props }: ComponentProps<"svg">) {
+  // Its own violet-to-blue, from `--ai-from`/`--ai-to`: recognisable at 14px and never mistaken
+  // for a status colour, which are all flat.
+  const gradient = `ai-mark-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-ai-mark="" className={cn("size-3.5 shrink-0", className)} {...props}>
-      <path d="M12 2.5c.75 5.2 4.3 8.75 9.5 9.5-5.2.75-8.75 4.3-9.5 9.5-.75-5.2-4.3-8.75-9.5-9.5 5.2-.75 8.75-4.3 9.5-9.5Z" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" data-ai-mark="" className={cn("size-3.5 shrink-0", className)} {...props}>
+      <defs>
+        <linearGradient id={gradient} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+          <stop offset="0" style={{ stopColor: "var(--ai-from)" }} />
+          <stop offset="1" style={{ stopColor: "var(--ai-to)" }} />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${gradient})`} d="M12 2.5c.75 5.2 4.3 8.75 9.5 9.5-5.2.75-8.75 4.3-9.5 9.5-.75-5.2-4.3-8.75-9.5-9.5 5.2-.75 8.75-4.3 9.5-9.5Z" />
     </svg>
   )
 }

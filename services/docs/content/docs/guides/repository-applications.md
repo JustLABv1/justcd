@@ -197,6 +197,8 @@ Existing manual applications are never implicitly adopted or overwritten.
 | `spec.ignoreResources` | Optional list of whole-resource exclusions; defaults to empty |
 | `spec.environment` | Optional GitLab environment `name`, `tier`, and `url`; see [GitLab environments](#gitlab-environments) |
 | `spec.healthGate` | Optional post-deploy verification; see [Post-deploy health gate](#post-deploy-health-gate) |
+| `spec.owners` | Optional list of workspace member emails or user IDs; see [Application owners](#application-owners) |
+| `spec.approvals` | Optional approval rules that can only tighten workspace and application rules; see [Application owners](#application-owners) |
 | `spec.syncPolicy` | `manual` (default), `auto-safe`, or `auto` |
 | `spec.pollSeconds` | Application drift-check interval, 30–86400; defaults to 300 |
 
@@ -768,6 +770,52 @@ rollbacks always require owner approval, and a failing health check does not
 bypass that. The plan expires after 15 minutes; rebuild it from the Activity tab
 if needed. Gates are Git-managed and appear on the application overview.
 Read them with `GET /api/v1/applications/{id}/health-gate`.
+
+## Application owners
+
+Owners are the workspace members responsible for an application. They see their
+applications first on the overview and in the approval inbox, and approval rules
+can let them approve or require their approval. Ownership never changes a
+member's workspace role. Without `spec.owners`, owners are edited in JustCD under
+**Settings → Owners**; with it, they are read-only there.
+
+```yaml
+spec:
+  owners:
+    - alice@example.com
+    - bob@example.com
+  approvals:
+    sync:
+      requiredOwnerApprovals: 1
+    deletion:
+      requiredApprovals: 2
+      ownersOnly: true
+```
+
+A push can only **propose** owners. When `spec.owners` differs from the current
+owners, the application shows the proposal under **Needs attention** and nothing
+changes until a workspace owner or one of the current owners applies it. Rejecting
+it keeps the current owners until the definition proposes a different set. This
+keeps anyone with push access from making themselves an approver. References that
+match no active workspace member are listed on the Owners page and left out of the
+proposal; they do not block discovery. Removing `spec.owners` keeps the current
+owners and makes them editable in JustCD again. Changing owners makes current
+plans stale.
+
+`spec.approvals.sync` and `spec.approvals.deletion` accept:
+
+| Field | Behavior |
+| --- | --- |
+| `requiredApprovals` | Raises the number of distinct approvals, 0–5 |
+| `requiredOwnerApprovals` | How many of them must come from owners, 0–5; also raises the total |
+| `ownersOnly` | Every required approval must come from an owner |
+
+These rules only tighten: JustCD uses the higher count and keeps every approver
+the workspace or application rule allows. The same owner options are available in
+the workspace and application approval rules in the UI. If an application has
+fewer owners than a rule needs, workspace owners stand in for the missing owners and
+the plan says so, so a departed owner never makes a plan impossible to approve.
+Rollbacks remain the workspace owners' recovery path and do not use owner quotas.
 
 ## Notification routing
 

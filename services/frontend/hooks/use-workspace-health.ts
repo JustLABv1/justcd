@@ -9,6 +9,8 @@ export type PendingApproval = {
   planId: string; applicationId: string; applicationName: string; kind: string
   createdAt: string; expiresAt: string; requiredApprovals: number; approvedApprovals: number
   deletions: string[]; clusterScoped: string[]; takeovers: string[]; changeCount: number
+  /** Owner approvals the plan needs and has; whether the current user approves as an application owner. */
+  requiredOwnerApprovals?: number; approvedOwnerApprovals?: number; applicationOwner?: boolean
 }
 
 export type Health = {

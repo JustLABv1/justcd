@@ -25,7 +25,11 @@ function approversSummary(rule: ApprovalRule) {
   const roles = rule.approverRoles ?? []
   const roleSummary = roles.includes("viewer") ? "All workspace roles" : roles.includes("deployer") ? "Deployers and owners" : roles.includes("owner") ? "Owners" : ""
   const count = rule.approverUserIds?.length ?? 0
-  return [roleSummary, count ? `${count} specific member${count === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "No eligible approvers configured"
+  const ownerCount = rule.requiredOwnerApprovals ?? 0
+  const owners = rule.applicationOwners || ownerCount > 0
+    ? ownerCount > 0 ? `${ownerCount} from application owners` : "Application owners"
+    : ""
+  return [roleSummary, count ? `${count} specific member${count === 1 ? "" : "s"}` : "", owners].filter(Boolean).join(" · ") || "No eligible approvers configured"
 }
 
 export function WorkspaceSettings({ workspace, members, section, onUpdated, onDelete }: {

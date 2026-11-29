@@ -430,6 +430,9 @@ func (s *Service) requireRollbackApprovals(ctx context.Context, app store.Applic
 	plan.RequiredApprovals = required
 	plan.ApproverRoles = []string{"owner"}
 	plan.ApproverUserIDs = []string{}
+	// Rollback is the workspace owners' recovery path; application owner
+	// quotas do not apply, so a missing owner can never block a rollback.
+	plan.OwnerApproval = nil
 	plan.RequiresApproval = true
 	setReviewReasons(plan, app, false)
 	return nil

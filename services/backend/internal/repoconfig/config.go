@@ -72,6 +72,11 @@ type Definition struct {
 		IgnoreResources    []IgnoreResource              `json:"ignoreResources,omitempty"`
 		SyncPolicy         string                        `json:"syncPolicy,omitempty"`
 		PollSeconds        int                           `json:"pollSeconds,omitempty"`
+		// Owners lists workspace members by email or user ID. Changes are
+		// proposals that a workspace owner or a current owner must approve.
+		Owners *[]string `json:"owners,omitempty"`
+		// Approvals can only tighten the workspace and application rules.
+		Approvals *store.RepositoryApprovalPolicy `json:"approvals,omitempty"`
 	} `json:"spec"`
 	File string `json:"-"`
 	Hash string `json:"-"`
@@ -281,6 +286,30 @@ func Discover(root string) ([]Definition, error) {
 				return fail(err)
 			}
 			d.Spec.HealthGate = &gate
+		}
+		if owners := d.Spec.Owners; owners != nil {
+			if len(*owners) > store.MaxApplicationOwners {
+				return fail(fmt.Errorf("owners: at most %d owners are allowed", store.MaxApplicationOwners))
+			}
+			seenOwners := map[string]bool{}
+			for _, owner := range *owners {
+				key := strings.ToLower(strings.TrimSpace(owner))
+				if key == "" || len(key) > 320 {
+					return fail(fmt.Errorf("owners: each owner must be a workspace member email or user ID"))
+				}
+				if seenOwners[key] {
+					return fail(fmt.Errorf("owners: %q is listed twice", owner))
+				}
+				seenOwners[key] = true
+			}
+		}
+		if approvals := d.Spec.Approvals; approvals != nil {
+			if err := approvals.Sync.Validate(); err != nil {
+				return fail(fmt.Errorf("approvals.sync: %w", err))
+			}
+			if err := approvals.Deletion.Validate(); err != nil {
+				return fail(fmt.Errorf("approvals.deletion: %w", err))
+			}
 		}
 		if err := d.Spec.DeploymentSchedule.Validate(); err != nil {
 			return fail(fmt.Errorf("deploymentSchedule: %w", err))

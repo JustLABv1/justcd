@@ -54,6 +54,7 @@ export function RecordedApprovals({
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {approval.role || "Former member"}
+              {approval.applicationOwner && " · Application owner"}
               {approval.createdAt && ` · ${new Date(approval.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`}
               {!approval.eligible && " · Expired or no longer eligible"}
             </p>
@@ -76,6 +77,7 @@ export function PlanApprovalPanel({
   approved,
   roles,
   members,
+  owners = [],
   workspaceId,
   onResource,
   actions,
@@ -88,6 +90,8 @@ export function PlanApprovalPanel({
   approved: number
   roles: string[]
   members: { id: string; label: string }[]
+  /** Application owners who may approve; empty when the rule has no owners. */
+  owners?: { id: string; label: string }[]
   workspaceId?: string
   onResource: (identity: Identity) => void
   actions?: ReactNode
@@ -101,7 +105,10 @@ export function PlanApprovalPanel({
     return () => window.clearInterval(timer)
   }, [])
   const plan = record.plan
-  const complete = Boolean(summary && approved >= required)
+  const complete = Boolean(summary && (summary.approvalsComplete ?? approved >= required))
+  const ownerRule = plan.ownerApproval
+  const requiredOwners = summary?.requiredOwnerApprovals ?? Math.min(ownerRule?.required ?? 0, required)
+  const approvedOwners = summary?.approvedOwnerApprovals ?? 0
   const current = record.status === "current" && !readOnly
   const expired = Date.parse(record.expiresAt) <= now
   const deletions = plan.changes.filter(
@@ -186,6 +193,7 @@ export function PlanApprovalPanel({
                 ? `This plan includes ${risks.join(" and ")}.`
                 : "This plan requires approval under its saved deployment policy."}{" "}
             {required} distinct eligible approval{required === 1 ? "" : "s"} required for this exact plan.
+            {requiredOwners > 0 && ` ${requiredOwners >= required ? "All of them" : `At least ${requiredOwners}`} must come from application owners (${approvedOwners} of ${requiredOwners} so far).`}
           </p>
         </div>
         <ApprovalEvidence plan={plan} workspaceId={workspaceId} prefix={prefix} onResource={onResource} embedded />
@@ -222,11 +230,20 @@ export function PlanApprovalPanel({
               {member.label}
             </span>
           ))}
+          {ownerRule && <Badge variant="outline">Application owners</Badge>}
+          {owners.map((owner) => (
+            <span key={`owner-${owner.id}`} className="inline-flex items-center gap-2 text-sm">
+              <Avatar size="sm" name={owner.label} aria-hidden="true" />
+              {owner.label}
+            </span>
+          ))}
         </div>
         <p className="text-xs text-muted-foreground">
           {roles.length
             ? `Members with these workspace roles or higher qualify.${members.length ? " Selected members also qualify." : ""}`
-            : "Only the selected workspace members qualify."}
+            : members.length ? "Only the selected workspace members qualify." : ownerRule ? "Only application owners qualify." : "Only the selected workspace members qualify."}
+          {ownerRule && roles.length + members.length > 0 && " Application owners qualify whatever their workspace role."}
+          {ownerRule?.fallback && " This application has too few owners for its rule, so workspace owners stand in for them."}
         </p>
       </div>
     </section>

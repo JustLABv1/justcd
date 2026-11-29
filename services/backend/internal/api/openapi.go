@@ -1102,6 +1102,32 @@ paths:
       responses:
         '200': { description: Saved application approval overrides }
         '400': { description: Invalid approval count or approver selection }
+  /applications/{applicationID}/owners:
+    get:
+      summary: List application owners, the owner source, unresolved justcd.yaml references, and any owner proposal
+      responses:
+        '200': { description: Application ownership }
+    put:
+      summary: Replace the owners of an application managed in JustCD (workspace owners and application owners)
+      description: Owners must be active workspace members. Ownership never grants workspace permissions; approval rules can let owners approve and require a minimum number of owner approvals. Current plans become stale.
+      responses:
+        '200': { description: Saved owners }
+        '400': { description: An owner is not an active workspace member }
+        '403': { description: Only workspace owners and application owners can change owners }
+        '409': { description: Owners are defined in justcd.yaml }
+  /applications/{applicationID}/owner-proposal/approve:
+    post:
+      summary: Apply the owners proposed by justcd.yaml
+      description: The body repeats the proposed userIds the reviewer saw. A Git push can only propose owners; a workspace owner or a current application owner applies them.
+      responses:
+        '200': { description: Owners applied }
+        '409': { description: The proposal changed or a proposed owner is no longer a workspace member }
+  /applications/{applicationID}/owner-proposal/reject:
+    post:
+      summary: Keep the current owners and reject the owners proposed by justcd.yaml
+      responses:
+        '200': { description: Proposal rejected; it stays rejected until justcd.yaml proposes another set }
+        '409': { description: The proposal changed }
   /applications/{applicationID}/plans:
     get:
       summary: List recent plans and their sanitized diffs

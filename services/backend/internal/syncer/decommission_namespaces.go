@@ -42,7 +42,7 @@ func (s *Service) SelectDecommissionNamespaces(ctx context.Context, app store.Ap
 	if err != nil {
 		return store.PlanRecord{}, err
 	}
-	setApprovalRule(&plan, "deletion", policy.Deletion)
+	setApprovalRule(&plan, "deletion", policy.Deletion, app.OwnerIDs)
 	setReviewReasons(&plan, app, false)
 	if err := s.evaluateGuardrails(ctx, app, &plan, nil); err != nil {
 		return store.PlanRecord{}, err

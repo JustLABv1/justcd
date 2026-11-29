@@ -28,10 +28,15 @@ type approvalInboxItem struct {
 	ExpiresAt          time.Time `json:"expiresAt"`
 	RequiredApprovals  int       `json:"requiredApprovals"`
 	ApprovedApprovals  int       `json:"approvedApprovals"`
-	Deletions          []string  `json:"deletions"`
-	ClusterScoped      []string  `json:"clusterScoped"`
-	Takeovers          []string  `json:"takeovers"`
-	ChangeCount        int       `json:"changeCount"`
+	// Owner approvals: how many the plan needs, how many it has, and whether
+	// the current user's approval counts as an application owner approval.
+	RequiredOwnerApprovals int      `json:"requiredOwnerApprovals"`
+	ApprovedOwnerApprovals int      `json:"approvedOwnerApprovals"`
+	ApplicationOwner       bool     `json:"applicationOwner"`
+	Deletions              []string `json:"deletions"`
+	ClusterScoped          []string `json:"clusterScoped"`
+	Takeovers              []string `json:"takeovers"`
+	ChangeCount            int      `json:"changeCount"`
 }
 
 func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
@@ -103,29 +108,23 @@ func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, "could not load approvals")
 			return
 		}
-		approved := map[string]bool{}
+		alreadyApproved := false
 		for _, approval := range approvals {
 			if approval.Approval.ActorID == currentUser(r).ID {
-				approved[approval.Approval.ActorID] = true
-				continue
-			}
-			actor, err := s.Store.UserByID(r.Context(), approval.Approval.ActorID)
-			if err != nil || actor.Disabled || actor.DeletedAt != nil {
-				continue
-			}
-			actorRole, err := s.Store.WorkspaceRole(r.Context(), actor, candidate.WorkspaceID)
-			if err == nil && core.ApprovalRoleAllows(record.Plan, actorRole, actor.ID) {
-				approved[actor.ID] = true
+				alreadyApproved = true
 			}
 		}
-		if approved[currentUser(r).ID] || len(approved) >= required {
+		tally, _ := s.planApprovalTally(r.Context(), record.Plan, candidate.WorkspaceID, approvals)
+		// Skip plans the user cannot move forward, including those whose
+		// remaining approvals must come from application owners.
+		if alreadyApproved || !core.ApprovalWouldCount(record.Plan, tally, role, currentUser(r).ID) {
 			continue
 		}
 		applicationOptions[candidate.ApplicationID] = candidate.ApplicationName
 		if q.Get("applicationId") != "" && candidate.ApplicationID != q.Get("applicationId") {
 			continue
 		}
-		item := approvalInboxItem{PlanID: record.ID, PlanDigest: record.Plan.Digest, ApplicationID: candidate.ApplicationID, ApplicationName: candidate.ApplicationName, ApplicationGroupID: candidate.GroupID, WorkspaceID: candidate.WorkspaceID, WorkspaceName: candidate.WorkspaceName, Kind: record.Plan.ApprovalKind, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, RequiredApprovals: required, ApprovedApprovals: len(approved), Deletions: []string{}, ClusterScoped: []string{}, Takeovers: []string{}, ChangeCount: len(record.Plan.Changes)}
+		item := approvalInboxItem{PlanID: record.ID, PlanDigest: record.Plan.Digest, ApplicationID: candidate.ApplicationID, ApplicationName: candidate.ApplicationName, ApplicationGroupID: candidate.GroupID, WorkspaceID: candidate.WorkspaceID, WorkspaceName: candidate.WorkspaceName, Kind: record.Plan.ApprovalKind, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, RequiredApprovals: required, ApprovedApprovals: tally.Total, RequiredOwnerApprovals: core.RequiredOwnerApprovalCount(record.Plan), ApprovedOwnerApprovals: tally.Owners, ApplicationOwner: core.IsOwnerApprover(record.Plan, role, currentUser(r).ID), Deletions: []string{}, ClusterScoped: []string{}, Takeovers: []string{}, ChangeCount: len(record.Plan.Changes)}
 		if item.Kind == "" {
 			item.Kind = "sync"
 		}
@@ -163,6 +162,8 @@ func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, item)
 	}
+	// Plans of the user's own applications come first.
+	sort.SliceStable(items, func(i, j int) bool { return items[i].ApplicationOwner && !items[j].ApplicationOwner })
 	total := len(items)
 	start := (page - 1) * limit
 	if start > total {

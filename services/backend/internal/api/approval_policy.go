@@ -1,11 +1,39 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
+	"github.com/justlab/justcd/services/backend/internal/core"
 	"github.com/justlab/justcd/services/backend/internal/store"
 )
+
+// planApprovalTally counts the distinct approvals whose approvers are still
+// eligible for the plan, and returns their approval IDs in order.
+func (s *Server) planApprovalTally(ctx context.Context, plan core.Plan, workspaceID string, approvals []store.ApprovalRecord) (core.ApprovalTally, []string) {
+	var tally core.ApprovalTally
+	ids := make([]string, 0, len(approvals))
+	seen := make(map[string]bool, len(approvals))
+	for _, existing := range approvals {
+		actorID := existing.Approval.ActorID
+		if seen[actorID] {
+			continue
+		}
+		approver, err := s.Store.UserByID(ctx, actorID)
+		if err != nil || approver.Disabled || approver.DeletedAt != nil {
+			continue
+		}
+		role, err := s.Store.WorkspaceRole(ctx, approver, workspaceID)
+		if err != nil || role == "" || !core.ApprovalRoleAllows(plan, role, actorID) {
+			continue
+		}
+		seen[actorID] = true
+		tally.Add(plan, role, actorID)
+		ids = append(ids, existing.ID)
+	}
+	return tally, ids
+}
 
 func validApproverRole(role string) bool {
 	return role == "owner" || role == "deployer" || role == "viewer"
@@ -17,6 +45,9 @@ func normalizeApprovalRule(rule *store.ApprovalRule) {
 	}
 	if rule.ApproverUserIDs == nil {
 		rule.ApproverUserIDs = []string{}
+	}
+	if rule.RequiredOwnerApprovals > 0 {
+		rule.ApplicationOwners = true
 	}
 }
 
@@ -30,6 +61,9 @@ func (s *Server) validateApprovalRule(r *http.Request, workspaceID string, rule 
 			return errors.New("deletion approvals must be between 1 and 5")
 		}
 		return errors.New("sync approvals must be between 0 and 5")
+	}
+	if rule.RequiredOwnerApprovals < 0 || rule.RequiredOwnerApprovals > rule.RequiredApprovals {
+		return errors.New("required application owner approvals must be between 0 and the required approvals")
 	}
 	if len(rule.ApproverRoles) > 3 || len(rule.ApproverUserIDs) > 50 {
 		return errors.New("approval rules contain too many approvers")
@@ -63,10 +97,12 @@ func (s *Server) validateApprovalRule(r *http.Request, workspaceID string, rule 
 		}
 		seenUsers[userID] = true
 	}
-	if rule.RequiredApprovals > 0 && len(rule.ApproverRoles) == 0 && len(rule.ApproverUserIDs) == 0 {
-		return errors.New("choose at least one workspace role or member who can approve")
+	if rule.RequiredApprovals > 0 && len(rule.ApproverRoles) == 0 && len(rule.ApproverUserIDs) == 0 && !rule.ApplicationOwners {
+		return errors.New("choose at least one workspace role, member, or the application owners who can approve")
 	}
-	if rule.RequiredApprovals > 0 {
+	// Owners differ per application and can change; plans fall back to
+	// workspace owners when an application has too few owners for the rule.
+	if rule.RequiredApprovals > 0 && !rule.ApplicationOwners {
 		eligible := 0
 		for _, member := range members {
 			userID, _ := member["id"].(string)

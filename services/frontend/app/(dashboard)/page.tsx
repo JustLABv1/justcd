@@ -119,8 +119,11 @@ export default function OverviewPage() {
     failed: syncSummary!.failed,
     total: syncSummary!.total,
     label: syncHistory.range === "7d" ? "7 days" : "24 h",
-    series: syncHistoryData.buckets.map((bucket) => bucket.failed),
+
   } : null
+
+  const quietWeek = syncHistory.range === "7d" && failedSyncs?.total === 0
+  const recentSyncsVisible = syncHistory.result.loading || !!syncHistory.result.error || syncApplications.some(app => app.startedAt)
 
   return (
     <>
@@ -171,17 +174,7 @@ export default function OverviewPage() {
             </Alert>
           )}
 
-          <SummaryKpis
-            total={total}
-            healthy={synced}
-            attention={attention.length + stalled.length}
-            urgent={urgent}
-            approvals={health.approvals.length}
-            failedSyncs={failedSyncs}
-            hrefs={{ applications: listHref(attention.length + stalled.length ? "attention" : undefined), approvals: "/approvals", syncs: "#sync-activity" }}
-          />
-
-          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+          <div className={health.approvals.length || recentSyncsVisible ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,380px)]" : ""}>
             <Frame>
               <Frame.Header>
                 <Frame.Title as="h2" className="flex items-center gap-2">
@@ -242,7 +235,7 @@ export default function OverviewPage() {
                 </Frame>
               )}
 
-              <Frame>
+              {recentSyncsVisible && <Frame>
                 <Frame.Header>
                   <Frame.Title as="h2">Recent syncs</Frame.Title>
                   <Frame.Action><FrameLink href={listHref()}>Applications</FrameLink></Frame.Action>
@@ -264,20 +257,26 @@ export default function OverviewPage() {
                       </LinkRow>
                     )) : <p className="px-4 py-6 text-center text-sm text-muted-foreground">No syncs yet.</p>}
                 </Frame.Panel>
-              </Frame>
+              </Frame>}
             </div>
           </div>
 
-          {workspaceId && total > 0 && (
-            <DeliverySection {...delivery} range={deliveryRange} onRangeChange={setDeliveryRange} applicationHref={(id) => appHref(id, "activity")} />
-          )}
+          <SummaryKpis
+            total={total}
+            healthy={synced}
+            attention={attention.length + stalled.length}
+            approvals={health.approvals.length}
+            failedSyncs={failedSyncs}
+            hrefs={{ applications: listHref(attention.length + stalled.length ? "attention" : undefined), approvals: "/approvals", syncs: "#sync-activity" }}
+          />
 
-          {workspaceId && (
-            <div id="sync-activity" className={`grid scroll-mt-20 items-start gap-6 ${total > 0 ? "xl:grid-cols-2" : ""}`}>
-              <SyncHistoryChartView state={syncHistory} plotHeight={180} />
+          <div id="sync-activity" className={quietWeek && total > 0 ? "grid items-start gap-5 xl:grid-cols-2" : "space-y-6"}>
+            {workspaceId && total > 0 && <DeliverySection {...delivery} range={deliveryRange} onRangeChange={setDeliveryRange} applicationHref={(id) => appHref(id, "activity")} />}
+            {workspaceId && <div className={quietWeek ? "min-w-0" : "grid min-w-0 items-start gap-5 xl:grid-cols-2"}>
+              {(!quietWeek || !total) && <SyncHistoryChartView state={syncHistory} plotHeight={180} />}
               {total > 0 && <WorkspaceDigest key={workspaceId} workspaceId={workspaceId} />}
-            </div>
-          )}
+            </div>}
+          </div>
         </div>
       )}
     </>

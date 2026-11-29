@@ -7,8 +7,7 @@ import { Button } from "@/components/panelui/button"
 import { Frame } from "@/components/panelui/frame"
 import { Kpi } from "@/components/panelui/kpi"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon, Clock01Icon, Layers01Icon, Rocket01Icon, Task01Icon } from "@hugeicons/core-free-icons"
-import { RollingNumber } from "@/components/panelui/rolling-number"
+import { Alert02Icon, Layers01Icon, Task01Icon, Clock01Icon, Rocket01Icon } from "@hugeicons/core-free-icons"
 import { Section } from "@/components/section"
 import { Tabs } from "@/components/panelui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -44,63 +43,35 @@ type SummaryProps = {
   total: number
   healthy: number
   attention: number
-  /** Attention includes something critical or high: draw it red rather than yellow. */
-  urgent: boolean
   approvals: number
-  failedSyncs: { failed: number; total: number; label: string; series: number[] } | null
+  failedSyncs: { failed: number; total: number; label: string } | null
   hrefs: { applications: string; approvals: string; syncs: string }
 }
 
-/** Wraps a Kpi as a link to the place where its number is explained. */
-function KpiLink({ href, children }: { href: string; children: ReactNode }) {
-  return <Kpi surface render={<Link href={href} />} className="h-full gap-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring">{children}</Kpi>
-}
-
-/**
- * Healthy, needing attention and everything else as one bar. Healthy and "needs attention" are
- * complements of the same total, so they are one number with its split, not two tiles.
- */
-function SplitBar({ total, parts }: { total: number; parts: { value: number; className: string; label: string }[] }) {
-  return <div role="img" aria-label={parts.map((part) => `${part.value} ${part.label}`).join(", ")} className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
-    {parts.filter((part) => part.value > 0).map((part) => <span key={part.label} className={`h-full ${part.className}`} style={{ width: `${(part.value / Math.max(total, 1)) * 100}%` }} />)}
-  </div>
-}
-
-/** The three numbers that need a person: application health, decisions waiting, and runs that failed. */
-export function SummaryKpis({ total, healthy, attention, urgent, approvals, failedSyncs, hrefs }: SummaryProps) {
-  const other = Math.max(0, total - healthy - attention)
-  const attentionTone = urgent ? "bg-destructive" : "bg-warning"
+export function SummaryKpis({ total, healthy, attention, approvals, failedSyncs, hrefs }: SummaryProps) {
+  const entries = [
+    { label: "Applications", value: total, note: total ? `${healthy} healthy · ${total - healthy} not healthy` : "No applications yet", href: hrefs.applications, icon: Layers01Icon, tone: attention ? "caution" : "neutral" },
+    { label: "Awaiting approval", value: approvals, note: "Plans to review", href: hrefs.approvals, icon: Task01Icon, tone: approvals ? "caution" : "neutral" },
+    { label: "Failed syncs", value: failedSyncs?.failed ?? "–", note: failedSyncs?.label ?? "7 days", href: hrefs.syncs, icon: Alert02Icon, tone: failedSyncs?.failed ? "bad" : "neutral" },
+  ] as const
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <KpiLink href={hrefs.applications}>
-        <Kpi.Header><Kpi.Icon tone={attention ? "bad" : total ? "good" : "neutral"}><HugeiconsIcon icon={Layers01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Applications</Kpi.Title></Kpi.Header>
-        <Kpi.Content><Kpi.Value><RollingNumber value={healthy} /><span className="ml-1 text-base font-medium text-muted-foreground">of {total} healthy</span></Kpi.Value></Kpi.Content>
-        <SplitBar total={total} parts={[
-          { value: healthy, className: "bg-success", label: "healthy" },
-          { value: attention, className: attentionTone, label: "need attention" },
-          { value: other, className: "bg-muted-foreground/40", label: "other" },
-        ]} />
-        <Kpi.Footer className={attention ? (urgent ? "text-destructive" : "text-warning-foreground dark:text-warning") : undefined}>
-          {attention ? `${attention} need${attention === 1 ? "s" : ""} attention` : total ? "All healthy" : "No applications yet"}{other ? ` · ${other} other` : ""}
-        </Kpi.Footer>
-      </KpiLink>
-      <KpiLink href={hrefs.approvals}>
-        {/* A decision waiting on a person is yellow, never red. */}
-        <Kpi.Header><Kpi.Icon className={approvals ? "bg-warning/15 text-warning" : undefined}><HugeiconsIcon icon={Task01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Awaiting approval</Kpi.Title></Kpi.Header>
-        <Kpi.Content><Kpi.Value><RollingNumber value={approvals} /></Kpi.Value></Kpi.Content>
-        <Kpi.Footer>{approvals ? `plan${approvals === 1 ? "" : "s"} waiting for review` : "Nothing waiting"}</Kpi.Footer>
-      </KpiLink>
-      <KpiLink href={hrefs.syncs}>
-        <Kpi.Header><Kpi.Icon tone={failedSyncs?.failed ? "bad" : "neutral"}><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Failed syncs, {failedSyncs?.label ?? "last 24 h"}</Kpi.Title></Kpi.Header>
-        <Kpi.Content layout={failedSyncs?.failed ? "inline" : "below"}>
-          <Kpi.Stat className="w-full">
-            <Kpi.Value>{failedSyncs ? <RollingNumber value={failedSyncs.failed} /> : "–"}</Kpi.Value>
-            <Kpi.Footer className="w-full">{failedSyncs ? failedSyncs.total ? `of ${failedSyncs.total} run${failedSyncs.total === 1 ? "" : "s"}` : "No runs" : "Loading…"}</Kpi.Footer>
-          </Kpi.Stat>
-          {failedSyncs && failedSyncs.failed > 0 && failedSyncs.series.length > 1 && <Kpi.Chart data={failedSyncs.series} color="destructive" filled inline height={40} style={{ width: 96 }} aria-hidden="true" />}
-        </Kpi.Content>
-      </KpiLink>
-    </div>
+    <nav aria-label="Workspace status" className="grid gap-2 sm:grid-cols-3">
+      {entries.map(({ label, value, note, href, icon, tone }) => (
+        <Kpi key={label} surface render={<Link href={href} />} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 rounded-xl p-3 focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[auto_1fr] sm:p-4">
+          <Kpi.Icon tone={tone === "caution" ? "neutral" : tone} className={tone === "caution" ? "row-span-2 bg-warning/15 text-warning-foreground" : "row-span-2"}><HugeiconsIcon icon={icon} aria-hidden="true" /></Kpi.Icon>
+          <Kpi.Title>{label}</Kpi.Title>
+          <Kpi.Content className="col-start-3 row-span-2 row-start-1 sm:col-start-2 sm:row-span-1 sm:row-start-2"><span className="text-2xl font-semibold leading-none tabular-nums">{value}</span></Kpi.Content>
+          <Kpi.Footer className="block min-w-0 col-start-2 text-xs sm:col-span-2 sm:mt-1">
+            {note}
+            {label === "Applications" && total > 0 && (
+              <span aria-hidden="true" className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-warning">
+                <span className="h-full bg-success" style={{ width: `${100 * healthy / total}%` }} />
+              </span>
+            )}
+          </Kpi.Footer>
+        </Kpi>
+      ))}
+    </nav>
   )
 }
 
@@ -138,14 +109,29 @@ export function DeliverySection({ metrics, error, loading, range, onRangeChange,
   const previousRate = previous ? failureRate(previous) : null
   const deployChange = current && previous ? change(current.deployments, previous.deployments) : null
   const restoreChange = current?.restoreSeconds != null && previous?.restoreSeconds != null ? change(current.restoreSeconds, previous.restoreSeconds) : null
+  const emptyPeriod = !!current && !loading && current.deployments + current.failed === 0 && !current.restored
   const pending = <Skeleton className="h-8 w-20 motion-reduce:animate-none" />
   return (
-    <Section title="Delivery" description={description ?? `The last ${days} days compared with the ${days} before.`} action={
+    <Section surface={emptyPeriod} title="Delivery" description={description ?? `The last ${days} days compared with the ${days} before.`} action={
       <Tabs value={range} onValueChange={(value) => { if (value === "7d" || value === "30d") onRangeChange(value) }}>
         <Tabs.List aria-label="Delivery period"><Tabs.Trigger value="7d">7 days</Tabs.Trigger><Tabs.Trigger value="30d">30 days</Tabs.Trigger></Tabs.List>
       </Tabs>
     }>
-      {error ? <p role="status" className="text-sm text-muted-foreground">Delivery measures could not be loaded.</p> : (
+      {error ? <p role="status" className="text-sm text-muted-foreground">Delivery measures could not be loaded.</p> : emptyPeriod ? (
+        <dl className="divide-y">
+          {([
+            ["Successful deployments", current.deployments, previous?.deployments, Rocket01Icon],
+            ["Failed deployments", current.failed, previous?.failed, Alert02Icon],
+            ["Recoveries", current.restored, previous?.restored, Clock01Icon],
+          ] as const).map(([label, value, prior, icon]) => (
+            <div key={String(label)} className="flex items-center gap-3 py-3">
+              <HugeiconsIcon icon={icon} className="size-4 text-muted-foreground" aria-hidden="true" />
+              <dt className="flex-1 text-sm">{String(label)}</dt>
+              <dd className="text-right"><strong className="tabular-nums">{String(value)}</strong>{prior != null && <span className="ml-2 text-xs text-muted-foreground">vs {String(prior)} prior</span>}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
         <div className={`grid gap-3 ${applicationHref ? "lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)]" : "sm:grid-cols-3"}`}>
           <Kpi surface className="h-full gap-3">
             <Kpi.Header><Kpi.Icon><HugeiconsIcon icon={Rocket01Icon} strokeWidth={1.8} /></Kpi.Icon><Kpi.Title>Deployments per day</Kpi.Title></Kpi.Header>

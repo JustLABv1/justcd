@@ -23,7 +23,7 @@ sits on; a surface is never darker than its parent.
 
 | Token | Utility | Used for |
 | --- | --- | --- |
-| `--shell` | `bg-shell` | Behind the sidebar and the canvas. The sidebar sits directly on it. |
+| `--shell` | `bg-shell` | Behind the sidebar and the canvas. The desktop navigation floats above the canvas. |
 | `--background` | `bg-background` | The content canvas |
 | `--tray` | `bg-tray` | A container that holds Cards: Frame trays, `CollapsibleGroup` |
 | `--card` | `bg-card` | Cards, Frame panels, tables in a surface |
@@ -39,9 +39,9 @@ sits on; a surface is never darker than its parent.
 
 ### Shell
 
-The sidebar is the PanelUI `NavRail` used as it ships: a floating, rounded panel inset 8px from the
-window, filled one step above the canvas. The content sits directly on the canvas (`bg-background`);
-there is no second container. There is no top bar: a top-level page starts with its `PageHeading`,
+The desktop PanelUI NavRail floats above the neutral canvas with rounded corners and an 8px inset. Forms use a task-specific width. The new application wizard pairs a
+200px step rail with a form up to 680px wide and collapses its rail on phones.
+A top-level page starts with its PageHeading,
 and nested pages show a breadcrumb above it. Search lives in the sidebar (⌘K) only. The current
 navigation item is marked by its tint alone.
 

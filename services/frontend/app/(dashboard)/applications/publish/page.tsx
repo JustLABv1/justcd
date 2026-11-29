@@ -45,6 +45,7 @@ import type { ListResponse, Workspace } from "@/lib/types"
 
 export default function PublishApplicationPage() {
   const { limits, error: limitsError } = usePublishingLimits()
+  const [zipOptions, setZipOptions] = useState(false)
   const [method, setMethod] = useState<"profile" | "existing" | null>(null)
   const [template, setTemplate] = useState<ApplicationTemplate | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -296,16 +297,16 @@ export default function PublishApplicationPage() {
           type="button"
           variant="ghost"
           className="-ml-3 gap-2 text-muted-foreground"
-          onClick={() => setTemplate(null)}
+          onClick={() => zipOptions ? setZipOptions(false) : setTemplate(null)}
         >
           <HugeiconsIcon icon={ArrowLeft01Icon} />
-          All templates
+          {zipOptions ? "Publishing options" : "All templates"}
         </Button>
         <header className="flex items-start gap-4">
           <TemplateGlyph template={template} className="size-11 bg-muted/50" />
           <div>
             <h1 className="text-xl font-medium tracking-tight">
-              How would you like to publish {template.name}?
+              {zipOptions ? `Publish ${template.name} from ZIP` : `How would you like to publish ${template.name}?`}
             </h1>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
               Create a new project from a ZIP, or reuse an existing Git
@@ -315,8 +316,8 @@ export default function PublishApplicationPage() {
           <WorkspaceNote name={workspace?.name} className="ml-auto mt-1" />
         </header>
         {error != null && <ErrorNotice error={error} />}
-        <div className="grid gap-4 md:grid-cols-3">
-          <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
+        <div className="grid gap-4 md:grid-cols-2">
+          {!zipOptions ? <><PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
             <h2 className="text-base font-medium">
               Use an existing Git project
             </h2>
@@ -336,6 +337,11 @@ export default function PublishApplicationPage() {
               Use existing Git project
             </Button>
           </PublishingCard>
+          <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
+            <h2 className="text-base font-medium">New project from ZIP</h2>
+            <p className="flex-1 text-sm text-muted-foreground">Upload your source and choose a publishing profile or configure the project manually.</p>
+            <Button disabled={!workspaceId} onClick={() => setZipOptions(true)}>Publish from ZIP</Button>
+          </PublishingCard></> : <>
           <PublishingCard contentClassName="flex h-full flex-col items-start gap-3">
             <h2 className="text-base font-medium">
               New project from ZIP with a profile
@@ -386,12 +392,12 @@ export default function PublishApplicationPage() {
                 Set up manually
               </Button>
             )}
-          </PublishingCard>
+          </PublishingCard></>}
         </div>
-        <PublishingFlow
+        {zipOptions && <PublishingFlow
           template={template}
           description="This is what happens for a new project from a ZIP. With an existing Git project, JustCD adds the build files to your repository through a merge request instead."
-        />
+        />}
       </div>
     )
   return (

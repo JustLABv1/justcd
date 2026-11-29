@@ -5,7 +5,8 @@ import { Button } from "@/components/panelui/button"
 import { Field } from "@/components/panelui/field"
 import { Section } from "@/components/section"
 import { Select } from "@/components/panelui/select"
-import { WizardSteps } from "@/components/wizard-steps"
+import { Steps } from "@/components/panelui/steps"
+import { Disclosure } from "@/components/ui/collapsible"
 import { CheckboxCard, CheckboxField } from "@/components/ui-kit"
 
 /**
@@ -13,9 +14,9 @@ import { CheckboxCard, CheckboxField } from "@/components/ui-kit"
  * validation stay in `useWizard` (see wizard.tsx); this file only draws them.
  */
 
-/** One wizard step, drawn as a card so the fields never float on the page canvas. */
+/** One step on the shared workspace canvas. */
 export function PanelStep({ title, description, children, className = "space-y-5" }: { title: string; description?: string; children: ReactNode; className?: string }) {
-  return <Section surface title={title} description={description}>
+  return <Section heading="large" title={title} description={description}>
     <div className={`min-w-0 ${className}`}>{children}</div>
   </Section>
 }
@@ -91,11 +92,24 @@ export function PanelKustomizeOptions({ namespaceOverride, onNamespaceOverrideCh
 
 /** Step navigation, with every step page kept mounted so all fields stay in one <form>. */
 export function PanelWizard({ step, onStepChange, idPrefix, steps }: { step: number; onStepChange: (step: number) => void; idPrefix: string; steps: { title: string; content: ReactNode }[] }) {
-  return (
-    <div className="space-y-5">
-      <WizardSteps step={step} onStepChange={onStepChange} titles={steps.map(item => item.title)} label="Creation steps" />
+  const navigation = (
+    <Steps orientation="vertical" value={step} onValueChange={onStepChange} aria-label="Creation steps">
       {steps.map((item, index) => (
-        <div key={item.title} id={`${idPrefix}-step-${index + 1}`} hidden={step !== index + 1} className="space-y-5">{item.content}</div>
+        <Steps.Item key={item.title} step={index + 1}>
+          <Steps.Trigger type="button"><Steps.Indicator /><Steps.Title>{item.title}</Steps.Title></Steps.Trigger>
+        </Steps.Item>
+      ))}
+    </Steps>
+  )
+  return (
+    <div className="grid min-w-0 gap-6 md:grid-cols-[200px_minmax(0,680px)] md:gap-8">
+      <div className="hidden border-e pe-5 md:block">{navigation}</div>
+      <div className="space-y-3 md:hidden">
+        <Disclosure key={step} summary={`Step ${step} of ${steps.length} · ${steps[step - 1].title}`}>{navigation}</Disclosure>
+        <progress aria-label="Creation progress" value={step} max={steps.length} className="block h-1 w-full overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary" />
+      </div>
+      {steps.map((item, index) => (
+        <div key={item.title} id={`${idPrefix}-step-${index + 1}`} hidden={step !== index + 1} className="min-w-0 space-y-5">{item.content}</div>
       ))}
     </div>
   )
@@ -105,11 +119,11 @@ export function PanelWizard({ step, onStepChange, idPrefix, steps }: { step: num
  * Keep Next distinct from the final submit control. Reusing its DOM button can
  * change its type during the click and submit the form before Review is shown.
  */
-export function PanelWizardFooter({ step, isLast, onBack, onNext, submit }: { step: number; isLast: boolean; onBack: () => void; onNext: () => void; submit: ReactNode }) {
+export function PanelWizardFooter({ step, isLast, onBack, onNext, submit, nextTitle }: { nextTitle?: string; step: number; isLast: boolean; onBack: () => void; onNext: () => void; submit: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex items-center justify-between gap-3 border-t pt-4 md:ms-[232px]">
       <Button type="button" variant="outline" onClick={onBack} disabled={step === 1}>Back</Button>
-      {isLast ? <div key="submit">{submit}</div> : <Button key="next" type="button" onClick={(event) => { event.preventDefault(); onNext() }}>Next</Button>}
+      {isLast ? <div key="submit">{submit}</div> : <Button key="next" type="button" onClick={(event) => { event.preventDefault(); onNext() }}>Next: {nextTitle}</Button>}
     </div>
   )
 }

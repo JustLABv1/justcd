@@ -8,6 +8,7 @@ import { Button } from "@/components/panelui/button"
 import { Input } from "@/components/panelui/input"
 import { Textarea } from "@/components/panelui/textarea"
 import { Disclosure } from "@/components/ui/collapsible"
+import { Card } from "@/components/panelui/card"
 import { PageHeading } from "@/components/ui-kit"
 import { PanelCheckboxCard, PanelField, PanelKustomizeOptions, PanelSelect, PanelStep, PanelCheckboxRow, PanelWizard, PanelWizardFooter } from "@/components/applications/panel-wizard"
 import { SummaryList, useWizard } from "@/components/applications/wizard"
@@ -142,15 +143,16 @@ export default function NewApplicationPage() {
   const rendererLabel = renderer === "helm" ? "Helm template" : renderer === "kustomize" ? "Kustomize build" : "Plain YAML / JSON"
 
   return <>
-    <PageHeading title="New application" description="Point JustCD at a Git revision and a repository path. We’ll render, diff, and review the changes before they reach Kubernetes." />
+    <PageHeading title="New application" description="Connect a Git source and review how it will deploy to Kubernetes." />
     <div ref={errorRef}>{error != null && <ErrorNotice error={error} />}</div>
-    <form className="w-full space-y-5" onSubmit={submit} noValidate>
+    <Card className="max-w-[960px]"><Card.Content>
+    <form className="w-full max-w-[960px] space-y-6" onSubmit={submit} noValidate>
       <PanelWizard step={wizard.step} onStepChange={wizard.setStep} idPrefix="new-app" steps={[
-        { title: "Source", content: <PanelStep title="Source" description="Select the workspace repository and the Git revision to render."><div className="grid min-w-0 gap-4 sm:grid-cols-2 [&>*]:min-w-0">
-          <div className="space-y-2">
+        { title: "Source", content: <PanelStep title="Connect a Git source"><div className="grid min-w-0 gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+          <div className="space-y-2 sm:col-span-2">
             <PanelField label="Workspace"><PanelSelect id="workspace" value={workspaceId} onValueChange={(value) => { if (value !== workspaceId && (sourceId || clusterId || namespaces.length)) setWorkspaceNotice("Git source, cluster and namespace selections were reset for the new workspace."); setWorkspaceId(value); setSourceId(""); setSources([]); setClusterId(""); setClusters([]); setBindings([]); setNamespaces([]); setNamespaceHelmValues({}); setNamespaceManifestPaths({}); setTargetManifestPath("") }} placeholder="Select workspace" items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} /></PanelField>
           </div>
-          <PanelField label="Git source"><PanelSelect id="source" value={sourceId} onValueChange={(value) => { setSourceId(value); setWorkspaceNotice("") }} placeholder="Select source" items={sources.map((source) => ({ value: source.id, label: `${source.name} · ${source.repositoryUrl}` }))} /></PanelField>
+          <PanelField label="Git source" className="sm:col-span-2"><PanelSelect id="source" value={sourceId} onValueChange={(value) => { setSourceId(value); setWorkspaceNotice("") }} placeholder="Select source" items={sources.map((source) => ({ value: source.id, label: `${source.name} · ${source.repositoryUrl}` }))} /></PanelField>
           {workspaceNotice && <p role="status" className="text-sm text-muted-foreground sm:col-span-2">{workspaceNotice}</p>}
           <PanelField label="Application name" hint="Lowercase letters, numbers, dots, and dashes."><Input id="name" placeholder="billing-api" value={name} onChange={(event) => setName(event.target.value)} required pattern="[a-z0-9](?:[a-z0-9.\-]{0,61}[a-z0-9])?" /></PanelField>
           <PanelField label="Git revision" hint="Branch, tag, or commit; JustCD pins the reviewed commit SHA."><Input id="revision" placeholder="main" value={revision} onChange={(event) => setRevision(event.target.value)} required /></PanelField>
@@ -220,7 +222,8 @@ export default function NewApplicationPage() {
           {selectedWorkspace?.role === "viewer" && <p className="text-sm text-destructive">Your role cannot create applications.</p>}
         </div></PanelStep> },
       ]} />
-      <PanelWizardFooter step={wizard.step} isLast={wizard.isLast} onBack={wizard.back} onNext={() => { if (wizard.next(missingSelection)) setError(null) }} submit={<Button type="submit" loading={busy} disabled={loading || !workspaceId || !sourceId || !clusterId || !namespaces.length || selectedWorkspace?.role === "viewer"}>{busy ? "Creating application…" : "Create application"}</Button>} />
+      <PanelWizardFooter nextTitle={["Source", "Renderer", "Cluster & namespaces", "Sync policy", "Review"][wizard.step]} step={wizard.step} isLast={wizard.isLast} onBack={wizard.back} onNext={() => { if (wizard.next(missingSelection)) setError(null) }} submit={<Button type="submit" loading={busy} disabled={loading || !workspaceId || !sourceId || !clusterId || !namespaces.length || selectedWorkspace?.role === "viewer"}>{busy ? "Creating application…" : "Create application"}</Button>} />
     </form>
+    </Card.Content></Card>
   </>
 }

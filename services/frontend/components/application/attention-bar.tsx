@@ -63,8 +63,9 @@ function RuntimeRow({ application, onViewResources, onOpenHealth }: { applicatio
  * check failures, load errors, ownership conflicts, namespace mismatch, deletion in progress and paused auto-sync.
  * Each row is a short summary with at most one primary action.
  */
-export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity }: {
+export function AttentionBar({ compact, runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity }: {
   /** The live runtime is degraded or missing. The header badge alone is too easy to miss. */
+  compact?: boolean
   runtimeProblem?: boolean
   onViewResources: () => void
   onOpenHealth: () => void
@@ -104,7 +105,7 @@ export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHe
   if (!runtimeProblem && !operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync) return null
   const resumeBlocked = busy || hasPendingOperation
   const worst = runtimeProblem || operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 ? "text-warning" : "text-info"
-  return <Frame aria-label="Needs attention" className="mb-5">
+  const details = <Frame aria-label="Needs attention" className="mb-5">
     <Frame.Header><Frame.Title as="h2" className="flex items-center gap-2"><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} aria-hidden="true" className={`size-4 ${worst}`} />Needs attention</Frame.Title></Frame.Header>
     <Frame.Panel>
       {issues.length === 1 && <StatusIssueRow application={application} issue={issues[0]} canApprove={canApprove} onConfigureExclusion={onConfigureExclusion} extraActions={aiAction} />}
@@ -141,4 +142,5 @@ export function AttentionBar({ runtimeProblem = false, onViewResources, onOpenHe
       {operation}
     </Frame.Panel>
   </Frame>
+  return compact ? <Disclosure className="mb-3" summary={<span className={worst}>Needs attention · View issues</span>}>{details}</Disclosure> : details
 }

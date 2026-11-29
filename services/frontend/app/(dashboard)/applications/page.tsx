@@ -2,10 +2,13 @@
 
 import { Suspense, useMemo, type ReactNode } from "react"
 import { useSyncHistory } from "@/hooks/use-sync-history"
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { ApplicationCollection } from "@/components/application-collection"
 import { Add01Icon, Layers01Icon } from "@hugeicons/core-free-icons"
-import { ActionMenu } from "@/components/action-menu"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { Button } from "@/components/panelui/button"
+import { TapMenu } from "@/components/panelui/tap-menu"
 import { PageHeading } from "@/components/ui-kit"
 import {
   CollectionSkeleton,
@@ -39,16 +42,28 @@ function ApplicationsContent() {
       <PageHeading
         title="Applications"
         description="Deployments in the selected workspace, from Git revision to running workload."
-        actions={<div className="flex flex-wrap items-center gap-2">{viewMenu}<ActionMenu
-          label="New"
-          variant="default"
-          icon={Add01Icon}
-          items={[
-            { label: "From a template", icon: Add01Icon, href: workspaceId ? `/applications/publish?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications/publish" },
-            { label: "New application", icon: Add01Icon, href: workspaceId ? `/applications/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces" },
-            { label: "New deployment group", icon: Layers01Icon, href: workspaceId ? `/application-groups/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces" },
-          ]}
-        /></div>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {viewMenu}
+            <TapMenu variant="stack">
+              <TapMenu.Trigger className="w-auto" render={<Button type="button" />}>
+                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+                New
+              </TapMenu.Trigger>
+              <TapMenu.Content side="bottom" align="end" className="max-w-[calc(100dvw-2rem)]">
+                <TapMenu.Item icon={<HugeiconsIcon icon={Add01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/applications/publish?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications/publish"} />}>
+                  From a template
+                </TapMenu.Item>
+                <TapMenu.Item icon={<HugeiconsIcon icon={Add01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/applications/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
+                  New application
+                </TapMenu.Item>
+                <TapMenu.Item icon={<HugeiconsIcon icon={Layers01Icon} aria-hidden="true" />} render={<Link href={workspaceId ? `/application-groups/new?workspaceId=${encodeURIComponent(workspaceId)}` : "/workspaces"} />}>
+                  New deployment group
+                </TapMenu.Item>
+              </TapMenu.Content>
+            </TapMenu>
+          </div>
+        }
       />
   )
   return (

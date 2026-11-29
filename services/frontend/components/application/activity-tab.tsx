@@ -136,7 +136,7 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
 
   return <div className="min-w-0 space-y-5">
     <Section surface title="Recent operations" description="Syncs, rollbacks and resource actions, newest first">
-      <div className="space-y-3">
+      {(historyTotal > 0 || operationFiltersActive) && <div className="space-y-3">
         <Input aria-label="Search operations" placeholder="Search messages or IDs…" maxLength={256} value={operationSearch} onChange={(event) => { setOperationSearch(event.target.value); setPage(0); setHistoryError(null) }} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <FilterChips label="Filter operations by status" value={operationStatus} options={statusFilters} onChange={(value) => { setOperationStatus(value); setPage(0); setHistoryError(null) }} />
@@ -144,7 +144,7 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
           <FilterChips label="Filter operations by type" value={operationType} options={typeFilters} onChange={(value) => { setOperationType(value); setPage(0); setHistoryError(null) }} />
           {operationFiltersActive && <Button variant="ghost" size="sm" onClick={() => { setOperationSearch(""); setOperationStatus(""); setOperationType(""); setPage(0); setHistoryError(null) }}>Clear filters</Button>}
         </div>
-      </div>
+      </div>}
       {historyError ? <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Operations could not be loaded</Alert.Title><Alert.Description>{errorMessage(historyError)}</Alert.Description><Alert.Actions><Button variant="outline" size="sm" onClick={() => { setHistoryError(null); setRetry((value) => value + 1) }}>Retry</Button></Alert.Actions></Alert>
         : historyLoading ? <SectionLoading label="Loading recent operations" />
           : history?.items.length ? <Table aria-label="Recent operations">
@@ -178,13 +178,13 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
       )}
     </Section>
     <Section surface title="Rollback targets" description="Review a new plan to restore a previous deployment. Opening a target never changes the cluster." action={canApprove && <Button size="sm" variant="outline" disabled={blocked} onClick={() => setRevisionOpen(true)}>Custom revision…</Button>}>
-      <div className="space-y-3">
+      {(rollbackTargets.length > 0 || rollbackFiltersActive) && <div className="space-y-3">
         <Input aria-label="Search rollback targets" placeholder="Search revision or operation ID…" value={rollbackSearch} onChange={(event) => { setRollbackSearch(event.target.value); setRollbackPage(0) }} />
         <div className="flex flex-wrap items-center gap-2">
           <FilterChips label="Filter rollback targets by type" value={rollbackKind} options={targetFilters} onChange={(value) => { setRollbackKind(value); setRollbackPage(0) }} />
           {rollbackFiltersActive && <Button variant="ghost" size="sm" onClick={() => { setRollbackSearch(""); setRollbackKind(""); setRollbackPage(0) }}>Clear filters</Button>}
         </div>
-      </div>
+      </div>}
       {rollbackLoading ? <SectionLoading label="Loading rollback targets" /> : visibleTargets.length > 0 ? <Table aria-label="Rollback targets"><Table.Header><Table.Row><Table.Head>Target</Table.Head><Table.Head>Revision</Table.Head><Table.Head>Resources</Table.Head><Table.Head><span className="sr-only">Review</span></Table.Head></Table.Row></Table.Header><Table.Body>{visibleTargets.map((target) => {
         const title = target.kind === "successful_sync" ? "Successful deployment" : "Before failed operation"
         return <Table.Row key={target.id}>

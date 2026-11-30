@@ -159,7 +159,7 @@ func (s *Server) notificationActivity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 func (s *Server) RunNotificationWorker(ctx context.Context) {
-	client := notifications.PublicClient()
+	client := notifications.PublicClient(s.Config.NotificationAllowedNetworks...)
 	defer client.CloseIdleConnections()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

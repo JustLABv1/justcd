@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/smtp"
 	"net/textproto"
 	"net/url"
@@ -71,6 +72,8 @@ type Config struct {
 	Headers         map[string]string `json:"headers,omitempty"`
 	Body            string            `json:"body,omitempty"`
 	SigningSecret   string            `json:"signingSecret,omitempty"`
+	Channel         string            `json:"channel,omitempty"`
+	SenderName      string            `json:"senderName,omitempty"`
 	SMTPHost        string            `json:"smtpHost,omitempty"`
 	SMTPPort        int               `json:"smtpPort,omitempty"`
 	Username        string            `json:"username,omitempty"`
@@ -100,10 +103,23 @@ func (c Config) Validate(provider string) error {
 				return errors.New("invalid email address")
 			}
 		}
+	case "mattermost":
+		if err := validHTTPSURL(c.URL); err != nil {
+			return err
+		}
+		if len(c.Channel) > 64 || !regexp.MustCompile(`^(@?[a-z0-9._-]+)?$`).MatchString(c.Channel) {
+			return errors.New("channel must be a Mattermost channel name or @username")
+		}
+		if len(c.SenderName) > 64 || strings.ContainsAny(c.SenderName, "\r\n") {
+			return errors.New("sender name must be at most 64 characters on one line")
+		}
+		// The incoming webhook URL is the credential; a signing secret only helps custom receivers.
+		if c.SigningSecret != "" && len(c.SigningSecret) < 32 {
+			return errors.New("signing secret must contain at least 32 characters")
+		}
 	case "webhook", "slack", "teams":
-		u, err := url.Parse(c.URL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-			return errors.New("an HTTPS URL without embedded credentials is required")
+		if err := validHTTPSURL(c.URL); err != nil {
+			return err
 		}
 		method := c.Method
 		if method == "" {
@@ -132,6 +148,13 @@ func (c Config) Validate(provider string) error {
 	}
 	return nil
 }
+func validHTTPSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return errors.New("an HTTPS URL without embedded credentials is required")
+	}
+	return nil
+}
 func validHeader(k string) bool {
 	if k == "" {
 		return false
@@ -154,6 +177,20 @@ func Body(provider string, c Config, e Event) ([]byte, error) {
 		return json.Marshal(data)
 	case "slack":
 		return json.Marshal(map[string]any{"text": message, "metadata": map[string]any{"event_type": "justcd_v1", "event_payload": e}})
+	case "mattermost":
+		text := fmt.Sprintf("**JustCD · %s** (%s)\n", strings.ReplaceAll(e.Type, "_", " "), e.Severity)
+		if e.ApplicationID != "" {
+			text += fmt.Sprintf("Application `%s` · ", e.ApplicationID)
+		}
+		text += fmt.Sprintf("Workspace `%s`\n[Open in JustCD](%s)\n_Event %s · schema v%d · %s_", e.WorkspaceID, e.URL, e.ID, e.SchemaVersion, e.OccurredAt.UTC().Format(time.RFC3339))
+		data := map[string]any{"text": text}
+		if c.Channel != "" {
+			data["channel"] = c.Channel
+		}
+		if c.SenderName != "" {
+			data["username"] = c.SenderName
+		}
+		return json.Marshal(data)
 	case "teams":
 		facts := []any{}
 		for _, fact := range [][2]string{{"schemaVersion", strconv.Itoa(e.SchemaVersion)}, {"id", e.ID}, {"type", e.Type}, {"severity", e.Severity}, {"workspaceId", e.WorkspaceID}, {"applicationId", e.ApplicationID}, {"resourceId", e.ResourceID}, {"occurredAt", e.OccurredAt.Format(time.RFC3339)}} {
@@ -162,20 +199,54 @@ func Body(provider string, c Config, e Event) ([]byte, error) {
 		return json.Marshal(map[string]any{"type": "message", "attachments": []any{map[string]any{"contentType": "application/vnd.microsoft.card.adaptive", "content": map[string]any{"type": "AdaptiveCard", "version": "1.2", "body": []any{map[string]any{"type": "TextBlock", "text": message, "wrap": true}, map[string]any{"type": "FactSet", "facts": facts}}, "actions": []any{map[string]any{"type": "Action.OpenUrl", "title": "Open JustCD", "url": e.URL}}}}}})
 	}
 	if c.Body != "" {
-		raw, _ := json.Marshal(e)
-		// {{event}} is raw JSON; scalar placeholders are JSON-escaped including quotes.
-		replacements := []string{"{{event}}", string(raw)}
-		for k, v := range map[string]string{"id": e.ID, "type": e.Type, "severity": e.Severity, "url": e.URL, "workspaceId": e.WorkspaceID, "applicationId": e.ApplicationID, "resourceId": e.ResourceID} {
-			b, _ := json.Marshal(v)
-			replacements = append(replacements, "{{"+k+"}}", string(b))
-		}
-		body := strings.NewReplacer(replacements...).Replace(c.Body)
+		body := renderTemplate(c.Body, e)
 		if !json.Valid([]byte(body)) {
 			return nil, errors.New("invalid JSON body template")
 		}
 		return []byte(body), nil
 	}
 	return json.Marshal(e)
+}
+
+// renderTemplate substitutes placeholders by JSON context. Outside a string, {{event}} is raw JSON and
+// scalars are complete JSON strings. Inside a string literal, values are escaped without quotes, so
+// {"text":"JustCD {{type}}: {{url}}"} works for chat webhooks. Only the template is scanned, never values.
+func renderTemplate(template string, e Event) string {
+	raw, _ := json.Marshal(e)
+	values := map[string]string{"event": string(raw), "id": e.ID, "type": e.Type, "severity": e.Severity, "url": e.URL, "workspaceId": e.WorkspaceID, "applicationId": e.ApplicationID, "resourceId": e.ResourceID}
+	var out strings.Builder
+	inString, escaped := false, false
+	for i := 0; i < len(template); {
+		if strings.HasPrefix(template[i:], "{{") && !escaped {
+			if end := strings.Index(template[i+2:], "}}"); end >= 0 {
+				if v, ok := values[template[i+2:i+2+end]]; ok {
+					quoted, _ := json.Marshal(v)
+					switch {
+					case inString:
+						out.Write(quoted[1 : len(quoted)-1])
+					case template[i+2:i+2+end] == "event":
+						out.WriteString(v)
+					default:
+						out.Write(quoted)
+					}
+					i += end + 4
+					continue
+				}
+			}
+		}
+		ch := template[i]
+		switch {
+		case escaped:
+			escaped = false
+		case inString && ch == '\\':
+			escaped = true
+		case ch == '"':
+			inString = !inString
+		}
+		out.WriteByte(ch)
+		i++
+	}
+	return out.String()
 }
 func Signature(secret, timestamp string, body []byte) string {
 	h := hmac.New(sha256.New, []byte(secret))
@@ -184,8 +255,46 @@ func Signature(secret, timestamp string, body []byte) string {
 	return "v1=" + hex.EncodeToString(h.Sum(nil))
 }
 
+// ParseAllowedNetworks reads a comma-separated list of CIDR prefixes or single IP addresses.
+func ParseAllowedNetworks(raw string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if !strings.Contains(item, "/") {
+			addr, err := netip.ParseAddr(item)
+			if err != nil {
+				return nil, fmt.Errorf("invalid network %q", item)
+			}
+			prefixes = append(prefixes, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("invalid network %q", item)
+		}
+		prefixes = append(prefixes, p.Masked())
+	}
+	return prefixes, nil
+}
+
+func destinationAllowed(ip net.IP, allowed []netip.Prefix) bool {
+	if addr, ok := netip.AddrFromSlice(ip); ok {
+		addr = addr.Unmap()
+		for _, p := range allowed {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+}
+
 // PublicClient prevents redirects, DNS rebinding and access to private/link-local services.
-func PublicClient() *http.Client {
+// allowed explicitly opts operator-chosen networks (for example a self-hosted chat server) back in.
+func PublicClient(allowed ...netip.Prefix) *http.Client {
 	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -199,7 +308,7 @@ func PublicClient() *http.Client {
 			return nil, errors.New("no address")
 		}
 		for _, ip := range ips {
-			if !ip.IP.IsGlobalUnicast() || ip.IP.IsPrivate() || ip.IP.IsLoopback() || ip.IP.IsLinkLocalUnicast() {
+			if !destinationAllowed(ip.IP, allowed) {
 				return nil, errors.New("non-public destination")
 			}
 		}
@@ -244,7 +353,9 @@ func Deliver(ctx context.Context, client *http.Client, provider string, c Config
 	req.Header.Set("X-JustCD-Event-ID", e.ID)
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	req.Header.Set("X-JustCD-Timestamp", timestamp)
-	req.Header.Set("X-JustCD-Signature", Signature(signingKey, timestamp, body))
+	if signingKey != "" {
+		req.Header.Set("X-JustCD-Signature", Signature(signingKey, timestamp, body))
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return Result{Retry: true, Code: "transport_failed"}

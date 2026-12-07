@@ -30,7 +30,7 @@ func TestTelegramFormattingResponseAndRedaction(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 				t.Fatal(err)
 			}
-			if data["chat_id"] != "-1234" || data["message_thread_id"] != float64(42) || !strings.Contains(data["text"].(string), "https://justcd.example/applications/prod") || !strings.Contains(data["text"].(string), "Schema v1") {
+			if data["chat_id"] != "-1234" || data["message_thread_id"] != float64(42) || !strings.Contains(data["text"].(string), "https://justcd.example/applications/prod") || !strings.Contains(data["text"].(string), "Sync failed") {
 				t.Fatal("Telegram formatting", data)
 			}
 			if r.Header.Get("Idempotency-Key") != "delivery" {

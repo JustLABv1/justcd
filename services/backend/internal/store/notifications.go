@@ -155,7 +155,9 @@ func (s *Store) DeliverNotification(ctx context.Context, send func(NotificationD
 	var e notifications.Event
 	var id string
 	var attempts int
-	err = tx.QueryRowContext(ctx, `SELECT q.id,q.attempts,d.id,d.provider,d.config_cipher,(d.enabled AND (e.event_type='test' OR notification_routes_to(d.id,e.id))),e.id,e.workspace_id,e.application_id,e.resource_id,e.event_type,e.severity,e.occurred_at FROM notification_deliveries q JOIN notification_destinations d ON d.id=q.destination_id JOIN notification_events e ON e.id=q.event_id WHERE q.status='queued' AND q.next_at<=NOW() ORDER BY q.next_at LIMIT 1 FOR UPDATE OF q FOR SHARE OF d SKIP LOCKED`).Scan(&id, &attempts, &d.ID, &d.Provider, &d.Cipher, &d.Enabled, &e.ID, &e.WorkspaceID, &e.ApplicationID, &e.ResourceID, &e.Type, &e.Severity, &e.OccurredAt)
+	var details []byte
+	// Names are read at delivery time: they are display labels chosen by workspace members, never resource content.
+	err = tx.QueryRowContext(ctx, `SELECT q.id,q.attempts,d.id,d.provider,d.config_cipher,(d.enabled AND (e.event_type='test' OR notification_routes_to(d.id,e.id))),e.id,e.workspace_id,COALESCE(w.name,''),e.application_id,COALESCE(a.name,''),e.resource_id,e.event_type,e.severity,e.occurred_at,e.details FROM notification_deliveries q JOIN notification_destinations d ON d.id=q.destination_id JOIN notification_events e ON e.id=q.event_id LEFT JOIN workspaces w ON w.id=e.workspace_id LEFT JOIN applications a ON a.id=e.application_id WHERE q.status='queued' AND q.next_at<=NOW() ORDER BY q.next_at LIMIT 1 FOR UPDATE OF q FOR SHARE OF d SKIP LOCKED`).Scan(&id, &attempts, &d.ID, &d.Provider, &d.Cipher, &d.Enabled, &e.ID, &e.WorkspaceID, &e.WorkspaceName, &e.ApplicationID, &e.ApplicationName, &e.ResourceID, &e.Type, &e.Severity, &e.OccurredAt, &details)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -163,6 +165,11 @@ func (s *Store) DeliverNotification(ctx context.Context, send func(NotificationD
 		return false, err
 	}
 	e.SchemaVersion = 1
+	if len(details) > 0 {
+		if err = json.Unmarshal(details, &e.Details); err != nil {
+			return false, err
+		}
+	}
 	e.OccurredAt = e.OccurredAt.UTC()
 	result := notifications.Result{Code: "routing_disabled"}
 	status := "disabled"

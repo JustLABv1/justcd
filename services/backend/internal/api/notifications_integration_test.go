@@ -70,9 +70,51 @@ func TestIntegrationNotifications(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
 	expect(request("GET", base+"/activity", "viewer", "", false), 403)
 	expect(request("DELETE", "/api/v1/workspaces/other/notifications/"+d.ID, "owner", "", true), 403)
-	_, err = db.DB.ExecContext(ctx, `INSERT INTO plans(id,application_id,revision,digest,changes,desired,created_by,expires_at,required_approvals) VALUES('plan','app','main','digest','[{"manifest":{"kind":"Secret","data":{"password":"TOP-SECRET"}}}]','[]','owner',NOW()+INTERVAL '1 hour',1);INSERT INTO operations(id,application_id,actor_id,status,operation_type) VALUES('op','app','owner','running','rollback');UPDATE operations SET status='failed' WHERE id='op';UPDATE applications SET health_condition_status='Degraded' WHERE id='app';INSERT INTO operations(id,application_id,actor_id,status) VALUES('op2','app','owner','running');UPDATE operations SET status='succeeded' WHERE id='op2'`)
+	// Each statement runs in its own transaction so plans get distinct created_at values.
+	for _, statement := range []string{
+		// Approval-gated drift is one message; re-planning the identical drift after expiry is silent.
+		`INSERT INTO plans(id,application_id,revision,digest,changes,desired,created_by,expires_at,required_approvals) VALUES('plan','app','0123456789abcdef','digest','[{"manifest":{"kind":"Secret","data":{"password":"TOP-SECRET"}}}]','[]','owner',NOW()+INTERVAL '1 hour',1)`,
+		`INSERT INTO plans(id,application_id,revision,digest,changes,desired,created_by,expires_at,required_approvals) VALUES('plan-repeat','app','0123456789abcdef','digest','[{}]','[]','owner',NOW()+INTERVAL '1 hour',1)`,
+		`INSERT INTO plans(id,application_id,revision,digest,changes,desired,created_by,expires_at) VALUES('plan2','app','main','digest2','[{},{}]','[]','owner',NOW()+INTERVAL '1 hour')`,
+		// A failed rollback is one rollback message that also satisfies sync_failed subscriptions.
+		`INSERT INTO operations(id,application_id,actor_id,status,operation_type) VALUES('op','app','owner','running','rollback')`,
+		`UPDATE operations SET status='failed' WHERE id='op'`,
+		`INSERT INTO operations(id,application_id,actor_id,status) VALUES('op3','app','owner','running')`,
+		`UPDATE operations SET status='failed' WHERE id='op3'`,
+		// Oscillating through Unknown alerts once; recovery is announced once.
+		`UPDATE applications SET health_condition_status='Degraded' WHERE id='app'`,
+		`UPDATE applications SET health_condition_status='Unknown' WHERE id='app'`,
+		`UPDATE applications SET health_condition_status='Degraded' WHERE id='app'`,
+		`UPDATE applications SET health_condition_status='Healthy' WHERE id='app'`,
+		// A relapse inside the cooldown is silent, and so is its recovery.
+		`UPDATE applications SET health_condition_status='Missing' WHERE id='app'`,
+		`UPDATE applications SET health_condition_status='Healthy' WHERE id='app'`,
+		`INSERT INTO operations(id,application_id,actor_id,status) VALUES('op2','app','owner','running')`,
+		`UPDATE operations SET status='succeeded' WHERE id='op2'`,
+	} {
+		if _, err = db.DB.ExecContext(ctx, statement); err != nil {
+			t.Fatal(statement, err)
+		}
+	}
+	occurrences := map[string]int{}
+	rows, err := db.DB.QueryContext(ctx, `SELECT event_type FROM notification_events WHERE application_id='app'`)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for rows.Next() {
+		var kind string
+		_ = rows.Scan(&kind)
+		occurrences[kind]++
+	}
+	rows.Close()
+	for kind, want := range map[string]int{"approval_requested": 1, "drift": 1, "rollback": 1, "sync_failed": 1, "unhealthy": 1, "recovered": 1, "operation_completed": 1} {
+		if occurrences[kind] != want {
+			t.Fatalf("one message per occurrence: %v", occurrences)
+		}
+	}
+	var details string
+	if err = db.DB.QueryRowContext(ctx, `SELECT details::text FROM notification_events WHERE id='approval_requested:plan'`).Scan(&details); err != nil || !strings.Contains(details, `"changeCount": 1`) || !strings.Contains(details, `"revision": "0123456789ab"`) || strings.Contains(details, "TOP-SECRET") {
+		t.Fatalf("allowlisted details: %s %v", details, err)
 	}
 	// A second destination receives only selected error-level events, never another workspace's events.
 	filter := strings.ReplaceAll(strings.ReplaceAll(body, `"minimumSeverity":"info"`, `"minimumSeverity":"error"`), `["drift","approval_requested","sync_failed","unhealthy","operation_completed","rollback"]`, `["sync_failed"]`)
@@ -89,10 +131,15 @@ func TestIntegrationNotifications(t *testing.T) {
 	if routed != 1 {
 		t.Fatal("SQL event/severity/workspace routing", routed)
 	}
+	// A failed rollback reaches sync_failed subscribers through its route types.
+	var aliased bool
+	if err = db.DB.QueryRowContext(ctx, `SELECT notification_routes_to($1,'rollback:op')`, filtered.ID).Scan(&aliased); err != nil || !aliased {
+		t.Fatal("failed rollback not routed to sync_failed subscription", err)
+	}
 	expect(request("DELETE", base+"/"+filtered.ID, "owner", "", true), 200)
 	var count int
-	if err = db.DB.QueryRowContext(ctx, `SELECT count(DISTINCT event_type) FROM notification_events`).Scan(&count); err != nil || count != 6 {
-		t.Fatalf("all six events: %d %v", count, err)
+	if err = db.DB.QueryRowContext(ctx, `SELECT count(DISTINCT event_type) FROM notification_events`).Scan(&count); err != nil || count != 7 {
+		t.Fatalf("all seven events: %d %v", count, err)
 	}
 	// Isolate a test delivery and exhaust retries. Network errors cannot roll back reconciliation.
 	expect(request("POST", base+"/"+d.ID+"/test", "owner", "{}", true), 202)

@@ -6,21 +6,26 @@ Workspace owners configure destinations under **Workspace → Settings → Notif
 
 Supported events:
 
-| Type | Severity | Trigger |
-| --- | --- | --- |
-| `drift` | warning | New current plan containing changes |
-| `approval_requested` | warning | New current plan requiring approvals |
-| `sync_failed` | error | Operation enters failed state |
-| `unhealthy` | error | Application health enters Degraded or Missing |
-| `operation_completed` | info (error on failure) | Operation enters succeeded, failed or cancelled |
-| `rollback` | warning (error on failure) | Rollback operation completes |
-| `test` | info | Owner requests test delivery, bypassing event/severity filters |
+| Type | Severity | Trigger | Also delivered to subscribers of |
+| --- | --- | --- | --- |
+| `drift` | warning | New plan with changes that differs from the application's previous plan | |
+| `approval_requested` | warning | Same as `drift`, when the plan requires approvals | `drift` |
+| `sync_failed` | error | A sync or resource action fails | `operation_completed` |
+| `unhealthy` | error | Application health enters Degraded or Missing from a healthy state, or a post-deployment health gate fails | |
+| `recovered` | info | An application that raised `unhealthy` becomes Healthy again | `unhealthy` (at any minimum severity) |
+| `operation_completed` | info | A sync or resource action succeeds or is cancelled | |
+| `rollback` | warning (error on failure) | Rollback operation completes | `operation_completed`; `sync_failed` on failure |
+| `test` | info | Owner requests test delivery, bypassing event/severity filters | |
 
-Plans are immutable and reused for identical state, so repeated planning does not emit an event for the same plan. Health events describe transitions rather than every poll. Events are captured transactionally into a database outbox. Capture failures emit a safe PostgreSQL warning with SQLSTATE and do not fail the deployment transaction. The separate worker performs network I/O, never the reconciler. Monitor PostgreSQL logs for capture failures and the activity endpoint for delivery failures. Failed delivery does not change application/operation state.
+Every occurrence produces exactly one message. A plan that needs approval is reported once as `approval_requested` rather than as both drift and approval, and a failed operation is reported once as `sync_failed` (or `rollback`) rather than also as a completion. The last column lists the subscriptions that still receive the event, so merging never hides it.
+
+Plans expire after 15 minutes and are recreated while drift persists. A new plan only notifies when its digest differs from the application's previous plan, so unchanged drift is reported once and reported again only after the application was in sync in between or the drift changed. Health alerts follow a per-application state: `unhealthy` fires when health enters Degraded or Missing from a non-alerting state, and intermediate states (Unknown, Progressing, Partial, Suspended) neither alert nor clear it. `recovered` fires when health returns to Healthy. A relapse within 30 minutes of the previous alert is suppressed together with its recovery, which absorbs Degraded/Healthy flapping. Events are captured transactionally into a database outbox. Capture failures emit a safe PostgreSQL warning with SQLSTATE and do not fail the deployment transaction. The separate worker performs network I/O, never the reconciler. Monitor PostgreSQL logs for capture failures and the activity endpoint for delivery failures. Failed delivery does not change application/operation state.
 
 ## Payload contract
 
-Generic webhooks receive JSON with `schemaVersion: 1`, immutable `id`, `type`, `severity`, `workspaceId`, optional `applicationId`/`resourceId`, UTC `occurredAt`, and an absolute `url` back to JustCD. `JUSTCD_FRONTEND_URL` must point to the browser-facing URL. There are no arbitrary data fields: manifests, diffs, Secret values, credentials, free-text errors, and resource content are excluded by construction. Telegram receives plain-text versioned metadata through its Bot API; Slack receives text plus versioned event metadata; Teams receives an Adaptive Card with versioned event facts and a JustCD link; email includes the event ID, schema version, IDs, timestamp and link as text.
+Generic webhooks receive JSON with `schemaVersion: 1`, immutable `id`, `type`, `severity`, `workspaceId`, optional `workspaceName`, `applicationId`, `applicationName` and `resourceId`, UTC `occurredAt`, an absolute `url` back to JustCD, and optional `details`. `details` is a fixed allowlist: `changeCount`, `requiredApprovals` and short commit `revision` for plans; `status` and `operationType` for operations; `healthStatus`, `healthReason` (a reason code such as `CrashLoopBackOff`) and `healthGate` for health events. Names are read when the message is sent, so a renamed application shows its current name. `JUSTCD_FRONTEND_URL` must point to the browser-facing URL. There are no arbitrary data fields: manifests, diffs, Secret values, credentials, free-text errors, and resource content are excluded by construction.
+
+Chat and email destinations receive a readable summary instead of identifiers: a headline with the application name (for example "⚠️ Drift awaiting approval: shop-api"), a detail line ("3 changes pending · 1 approval required · revision abc1234"), the workspace name and a link. Mattermost and Slack use markdown with escaped names; Telegram and email use plain text; Teams uses an Adaptive Card with the same facts. Event IDs and the schema version stay in the webhook payload, headers, Slack metadata, Teams facts and email footer.
 
 The worker claims rows with PostgreSQL locks and `SKIP LOCKED`, so replicas cannot simultaneously deliver the same row. Delivery is **at least once**: a crash after the provider accepted a request but before commit can resend it. Deduplicate using `Idempotency-Key` (the immutable delivery ID) or the email `Message-ID`; the event ID is also supplied. Integrations that do not honor these identifiers can display duplicates.
 
@@ -32,7 +37,7 @@ HTTP 408, 429, 5xx and transport errors retry; other non-2xx responses are termi
 
 Generic webhooks support POST, PUT or PATCH, a JSON header map and an optional JSON body template. Managed signature/idempotency/transport headers cannot be overridden. Secrets in headers (for example GitLab `PRIVATE-TOKEN`) are encrypted with the rest of the configuration.
 
-Templates use `{{event}}` for raw versioned JSON and `{{id}}`, `{{type}}`, `{{severity}}`, `{{url}}`, `{{workspaceId}}`, `{{applicationId}}`, `{{resourceId}}` for scalar values. Outside a JSON string a placeholder becomes a complete JSON value; inside a string it is inserted escaped, so text can be composed, for example `{"text": "JustCD {{type}} ({{severity}}): {{url}}"}`. Example GitLab issue body:
+Templates use `{{event}}` for raw versioned JSON and `{{id}}`, `{{type}}`, `{{severity}}`, `{{url}}`, `{{workspaceId}}`, `{{workspaceName}}`, `{{applicationId}}`, `{{applicationName}}`, `{{resourceId}}`, `{{title}}` (headline such as "Drift detected") and `{{summary}}` (detail line) for scalar values. Outside a JSON string a placeholder becomes a complete JSON value; inside a string it is inserted escaped, so text can be composed, for example `{"text": "JustCD {{type}} ({{severity}}): {{url}}"}`. Example GitLab issue body:
 
 ```json
 {"title": {{type}}, "description": {{url}}, "labels": "justcd"}

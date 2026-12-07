@@ -21,7 +21,7 @@ func TestMattermostFormattingAndValidation(t *testing.T) {
 	if err := json.Unmarshal(body, &msg); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(msg["text"], "sync failed") || !strings.Contains(msg["text"], "[Open in JustCD]("+e.URL+")") || msg["channel"] != "deployments" || msg["username"] != "JustCD" {
+	if !strings.Contains(msg["text"], "Sync failed") || !strings.Contains(msg["text"], "[Open in JustCD]("+e.URL+")") || msg["channel"] != "deployments" || msg["username"] != "JustCD" {
 		t.Fatalf("%s", body)
 	}
 	if body, _ := Body("mattermost", Config{}, e); strings.Contains(string(body), "channel") || strings.Contains(string(body), "username") {
@@ -80,12 +80,64 @@ func TestAllowedNetworksReachPrivateMattermost(t *testing.T) {
 	defer client.CloseIdleConnections()
 	client.Transport.(*http.Transport).TLSClientConfig.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	result := Deliver(context.Background(), client, "mattermost", Config{URL: server.URL + "/hooks/abc"}, Event{ID: "event-1", Type: "test", Severity: "info", URL: "https://justcd.example"}, "delivery-1")
-	if result.Code != "delivered" || !strings.Contains(got["text"], "JustCD · test") {
+	if result.Code != "delivered" || !strings.Contains(got["text"], "Test notification") {
 		t.Fatalf("%+v %v", result, got)
 	}
 	blocked := PublicClient()
 	defer blocked.CloseIdleConnections()
 	if r := Deliver(context.Background(), blocked, "mattermost", Config{URL: server.URL + "/hooks/abc"}, Event{}, "id"); r.Code != "transport_failed" {
 		t.Fatalf("private network not blocked by default: %+v", r)
+	}
+}
+
+func TestReadableChatMessages(t *testing.T) {
+	base := Event{SchemaVersion: 1, ID: "drift:p1", Severity: "warning", WorkspaceID: "69e8", WorkspaceName: "Production", ApplicationID: "705d", ApplicationName: "shop_*api*", URL: "https://justcd.example/applications/705d"}
+	cases := []struct {
+		typ     string
+		details *Details
+		want    []string
+	}{
+		{"drift", &Details{ChangeCount: 3, Revision: "abcdef1234567"}, []string{":warning: **Drift detected** · shop\\_\\*api\\*", "3 changes pending · revision abcdef1", "Workspace Production · [Open in JustCD](https://justcd.example/applications/705d)"}},
+		{"approval_requested", &Details{ChangeCount: 1, RequiredApprovals: 2}, []string{"Drift awaiting approval", "1 change pending · 2 approvals required"}},
+		{"unhealthy", &Details{HealthStatus: "Degraded", HealthReason: "CrashLoopBackOff"}, []string{"Application unhealthy", "health Degraded · CrashLoopBackOff"}},
+		{"recovered", &Details{HealthStatus: "Healthy"}, []string{":white_check_mark: **Application recovered**"}},
+		{"operation_completed", &Details{Status: "succeeded", OperationType: "sync"}, []string{":white_check_mark: **Sync succeeded**"}},
+		{"rollback", &Details{Status: "failed", OperationType: "rollback"}, []string{"Rollback failed"}},
+	}
+	for _, tc := range cases {
+		e := base
+		e.Type, e.Details = tc.typ, tc.details
+		body, err := Body("mattermost", Config{}, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var msg map[string]string
+		_ = json.Unmarshal(body, &msg)
+		for _, want := range tc.want {
+			if !strings.Contains(msg["text"], want) {
+				t.Errorf("%s: missing %q in %q", tc.typ, want, msg["text"])
+			}
+		}
+		for _, noise := range []string{"69e8", "705d`", "schema", e.ID} {
+			if strings.Contains(msg["text"], noise) {
+				t.Errorf("%s: chat text contains identifier noise %q: %q", tc.typ, noise, msg["text"])
+			}
+		}
+	}
+	// Without names (for example a deleted application) identifiers remain as a fallback.
+	e := base
+	e.Type, e.ApplicationName, e.WorkspaceName = "drift", "", ""
+	if title, _ := Summary(e); title != "Drift detected" {
+		t.Fatal(title)
+	}
+	body, _ := Body("telegram", Config{ChatID: "1"}, e)
+	if !strings.Contains(string(body), "Drift detected: 705d") || !strings.Contains(string(body), "Workspace: 69e8") {
+		t.Fatalf("%s", body)
+	}
+	// Names cannot break out of a Mattermost link or inject markup.
+	e.ApplicationName = "x](https://evil.example)"
+	body, _ = Body("mattermost", Config{}, e)
+	if strings.Contains(string(body), "x](https://evil") {
+		t.Fatalf("unescaped name: %s", body)
 	}
 }

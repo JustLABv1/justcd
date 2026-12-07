@@ -158,8 +158,8 @@ func (s *Store) LatestHealthGateCheck(ctx context.Context, applicationID string)
 // NotifyHealthGateFailure raises the standard "unhealthy" notification. The
 // event ID is derived from the operation so a retry cannot notify twice.
 func (s *Store) NotifyHealthGateFailure(ctx context.Context, applicationID, operationID string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_events(id,workspace_id,application_id,resource_id,event_type,severity)
-		SELECT 'health_gate:'||$2,workspace_id,id,$2,'unhealthy','error' FROM applications WHERE id=$1 ON CONFLICT(id) DO NOTHING`, applicationID, operationID)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_events(id,workspace_id,application_id,resource_id,event_type,severity,details)
+		SELECT 'health_gate:'||$2,workspace_id,id,$2,'unhealthy','error','{"healthGate":true}' FROM applications WHERE id=$1 ON CONFLICT(id) DO NOTHING`, applicationID, operationID)
 	return err
 }
 

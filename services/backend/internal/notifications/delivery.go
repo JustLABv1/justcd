@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/mail"
@@ -26,15 +27,178 @@ import (
 )
 
 type Event struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	ID            string    `json:"id"`
-	Type          string    `json:"type"`
-	Severity      string    `json:"severity"`
-	WorkspaceID   string    `json:"workspaceId"`
-	ApplicationID string    `json:"applicationId,omitempty"`
-	ResourceID    string    `json:"resourceId,omitempty"`
-	OccurredAt    time.Time `json:"occurredAt"`
-	URL           string    `json:"url"`
+	SchemaVersion   int       `json:"schemaVersion"`
+	ID              string    `json:"id"`
+	Type            string    `json:"type"`
+	Severity        string    `json:"severity"`
+	WorkspaceID     string    `json:"workspaceId"`
+	WorkspaceName   string    `json:"workspaceName,omitempty"`
+	ApplicationID   string    `json:"applicationId,omitempty"`
+	ApplicationName string    `json:"applicationName,omitempty"`
+	ResourceID      string    `json:"resourceId,omitempty"`
+	OccurredAt      time.Time `json:"occurredAt"`
+	URL             string    `json:"url"`
+	Details         *Details  `json:"details,omitempty"`
+}
+
+// Details is an allowlist of counters and enum codes captured with the event. Adding a field here
+// is a payload contract change: never add manifests, diffs, error text or credentials.
+type Details struct {
+	ChangeCount       int    `json:"changeCount,omitempty"`
+	RequiredApprovals int    `json:"requiredApprovals,omitempty"`
+	Revision          string `json:"revision,omitempty"`
+	Status            string `json:"status,omitempty"`
+	OperationType     string `json:"operationType,omitempty"`
+	HealthStatus      string `json:"healthStatus,omitempty"`
+	HealthReason      string `json:"healthReason,omitempty"`
+	HealthGate        bool   `json:"healthGate,omitempty"`
+}
+
+// Summary returns the human headline and one detail line shared by every chat and email format.
+func Summary(e Event) (title, detail string) {
+	d := Details{}
+	if e.Details != nil {
+		d = *e.Details
+	}
+	operation := map[string]string{"sync": "Sync", "rollback": "Rollback", "resource_action": "Resource action"}[d.OperationType]
+	if operation == "" {
+		operation = "Sync"
+	}
+	var parts []string
+	changes := func() {
+		if d.ChangeCount == 1 {
+			parts = append(parts, "1 change pending")
+		} else if d.ChangeCount > 1 {
+			parts = append(parts, fmt.Sprintf("%d changes pending", d.ChangeCount))
+		}
+	}
+	revision := func() {
+		if d.Revision != "" {
+			parts = append(parts, "revision "+shortRevision(d.Revision))
+		}
+	}
+	switch e.Type {
+	case "drift":
+		title = "Drift detected"
+		changes()
+		revision()
+	case "approval_requested":
+		title = "Drift awaiting approval"
+		changes()
+		if d.RequiredApprovals == 1 {
+			parts = append(parts, "1 approval required")
+		} else if d.RequiredApprovals > 1 {
+			parts = append(parts, fmt.Sprintf("%d approvals required", d.RequiredApprovals))
+		}
+		revision()
+	case "sync_failed":
+		title = operation + " failed"
+	case "operation_completed":
+		title = operation + " " + map[string]string{"succeeded": "succeeded", "cancelled": "cancelled", "failed": "failed"}[d.Status]
+		if d.Status == "" {
+			title = operation + " completed"
+		}
+	case "rollback":
+		title = "Rollback " + map[string]string{"succeeded": "succeeded", "cancelled": "cancelled", "failed": "failed"}[d.Status]
+		if d.Status == "" {
+			title = "Rollback completed"
+		}
+	case "unhealthy":
+		title = "Application unhealthy"
+		if d.HealthGate {
+			parts = append(parts, "post-deployment health gate failed")
+		}
+		if d.HealthStatus != "" {
+			parts = append(parts, "health "+d.HealthStatus)
+		}
+		if d.HealthReason != "" {
+			parts = append(parts, d.HealthReason)
+		}
+	case "recovered":
+		title = "Application recovered"
+		if d.HealthStatus != "" {
+			parts = append(parts, "health "+d.HealthStatus)
+		}
+	case "test":
+		title = "Test notification"
+		parts = append(parts, "This destination is configured correctly.")
+	default:
+		title = strings.ReplaceAll(e.Type, "_", " ")
+	}
+	return strings.TrimSpace(title), strings.Join(parts, " · ")
+}
+
+func shortRevision(r string) string {
+	if len(r) > 7 {
+		return r[:7]
+	}
+	return r
+}
+
+// subject names the application, falling back to the workspace for workspace-wide events.
+func subject(e Event) (application, workspace string) {
+	application, workspace = e.ApplicationName, e.WorkspaceName
+	if application == "" {
+		application = e.ApplicationID
+	}
+	if workspace == "" {
+		workspace = e.WorkspaceID
+	}
+	return application, workspace
+}
+
+var icons = map[bool]map[string]string{
+	false: {"error": ":red_circle:", "warning": ":warning:", "ok": ":white_check_mark:", "info": ":information_source:"},
+	true:  {"error": "🔴", "warning": "⚠️", "ok": "✅", "info": "ℹ️"},
+}
+
+func icon(e Event, emoji bool) string {
+	key := e.Severity
+	if e.Type == "recovered" || (e.Type == "operation_completed" || e.Type == "rollback") && e.Details != nil && e.Details.Status == "succeeded" {
+		key = "ok"
+	}
+	if v, ok := icons[emoji][key]; ok {
+		return v
+	}
+	return icons[emoji]["info"]
+}
+
+var markdownSpecial = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "`", "\\`", "[", `\[`, "]", `\]`, "<", `\<`, ">", `\>`, "#", `\#`, "|", `\|`, "~", `\~`, "\n", " ", "\r", " ")
+
+// Slack mrkdwn has no backslash escapes; only &, < and > are control characters.
+var slackSpecial = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ")
+
+// chatText renders Mattermost/Slack-style markdown: headline, details, context and link.
+func chatText(e Event, bold string, escape *strings.Replacer, link func(label, url string) string) string {
+	title, detail := Summary(e)
+	app, workspace := subject(e)
+	lines := []string{icon(e, false) + " " + bold + escape.Replace(title) + bold}
+	if e.Type != "test" || e.ApplicationID != "" {
+		lines[0] += " · " + escape.Replace(app)
+	}
+	if detail != "" {
+		lines = append(lines, escape.Replace(detail))
+	}
+	lines = append(lines, "Workspace "+escape.Replace(workspace)+" · "+link("Open in JustCD", e.URL))
+	return strings.Join(lines, "\n")
+}
+
+// plainText renders Telegram and email bodies without markup.
+func plainText(e Event, emoji bool) string {
+	title, detail := Summary(e)
+	app, workspace := subject(e)
+	head := title
+	if emoji {
+		head = icon(e, true) + " " + head
+	}
+	if e.ApplicationID != "" {
+		head += ": " + app
+	}
+	lines := []string{head}
+	if detail != "" {
+		lines = append(lines, detail)
+	}
+	return strings.Join(append(lines, "Workspace: "+workspace, e.URL), "\n")
 }
 
 var EventTypes = []string{"drift", "approval_requested", "sync_failed", "unhealthy", "operation_completed", "rollback", "test"}
@@ -167,23 +331,20 @@ func validHeader(k string) bool {
 	return true
 }
 func Body(provider string, c Config, e Event) ([]byte, error) {
-	message := fmt.Sprintf("JustCD %s (%s)\n%s", e.Type, e.Severity, e.URL)
+	title, detail := Summary(e)
+	app, workspace := subject(e)
 	switch provider {
 	case "telegram":
-		data := map[string]any{"chat_id": c.ChatID, "text": fmt.Sprintf("%s\nSchema v%d · Event %s\nWorkspace %s · Application %s\n%s", message, e.SchemaVersion, e.ID, e.WorkspaceID, e.ApplicationID, e.OccurredAt.UTC().Format(time.RFC3339)), "link_preview_options": map[string]bool{"is_disabled": true}}
+		data := map[string]any{"chat_id": c.ChatID, "text": plainText(e, true), "link_preview_options": map[string]bool{"is_disabled": true}}
 		if c.MessageThreadID > 0 {
 			data["message_thread_id"] = c.MessageThreadID
 		}
 		return json.Marshal(data)
 	case "slack":
-		return json.Marshal(map[string]any{"text": message, "metadata": map[string]any{"event_type": "justcd_v1", "event_payload": e}})
+		text := chatText(e, "*", slackSpecial, func(label, u string) string { return "<" + u + "|" + label + ">" })
+		return json.Marshal(map[string]any{"text": text, "metadata": map[string]any{"event_type": "justcd_v1", "event_payload": e}})
 	case "mattermost":
-		text := fmt.Sprintf("**JustCD · %s** (%s)\n", strings.ReplaceAll(e.Type, "_", " "), e.Severity)
-		if e.ApplicationID != "" {
-			text += fmt.Sprintf("Application `%s` · ", e.ApplicationID)
-		}
-		text += fmt.Sprintf("Workspace `%s`\n[Open in JustCD](%s)\n_Event %s · schema v%d · %s_", e.WorkspaceID, e.URL, e.ID, e.SchemaVersion, e.OccurredAt.UTC().Format(time.RFC3339))
-		data := map[string]any{"text": text}
+		data := map[string]any{"text": chatText(e, "**", markdownSpecial, func(label, u string) string { return "[" + label + "](" + u + ")" })}
 		if c.Channel != "" {
 			data["channel"] = c.Channel
 		}
@@ -193,10 +354,16 @@ func Body(provider string, c Config, e Event) ([]byte, error) {
 		return json.Marshal(data)
 	case "teams":
 		facts := []any{}
-		for _, fact := range [][2]string{{"schemaVersion", strconv.Itoa(e.SchemaVersion)}, {"id", e.ID}, {"type", e.Type}, {"severity", e.Severity}, {"workspaceId", e.WorkspaceID}, {"applicationId", e.ApplicationID}, {"resourceId", e.ResourceID}, {"occurredAt", e.OccurredAt.Format(time.RFC3339)}} {
-			facts = append(facts, map[string]string{"title": fact[0], "value": fact[1]})
+		for _, fact := range [][2]string{{"Application", app}, {"Workspace", workspace}, {"Details", detail}, {"Severity", e.Severity}, {"Occurred", e.OccurredAt.UTC().Format(time.RFC3339)}, {"Event ID", e.ID}} {
+			if fact[1] != "" && (fact[0] != "Application" || e.ApplicationID != "") {
+				facts = append(facts, map[string]string{"title": fact[0], "value": fact[1]})
+			}
 		}
-		return json.Marshal(map[string]any{"type": "message", "attachments": []any{map[string]any{"contentType": "application/vnd.microsoft.card.adaptive", "content": map[string]any{"type": "AdaptiveCard", "version": "1.2", "body": []any{map[string]any{"type": "TextBlock", "text": message, "wrap": true}, map[string]any{"type": "FactSet", "facts": facts}}, "actions": []any{map[string]any{"type": "Action.OpenUrl", "title": "Open JustCD", "url": e.URL}}}}}})
+		headline := title
+		if e.ApplicationID != "" {
+			headline += ": " + app
+		}
+		return json.Marshal(map[string]any{"type": "message", "attachments": []any{map[string]any{"contentType": "application/vnd.microsoft.card.adaptive", "content": map[string]any{"type": "AdaptiveCard", "version": "1.2", "body": []any{map[string]any{"type": "TextBlock", "text": headline, "weight": "Bolder", "wrap": true}, map[string]any{"type": "FactSet", "facts": facts}}, "actions": []any{map[string]any{"type": "Action.OpenUrl", "title": "Open in JustCD", "url": e.URL}}}}}})
 	}
 	if c.Body != "" {
 		body := renderTemplate(c.Body, e)
@@ -213,7 +380,8 @@ func Body(provider string, c Config, e Event) ([]byte, error) {
 // {"text":"JustCD {{type}}: {{url}}"} works for chat webhooks. Only the template is scanned, never values.
 func renderTemplate(template string, e Event) string {
 	raw, _ := json.Marshal(e)
-	values := map[string]string{"event": string(raw), "id": e.ID, "type": e.Type, "severity": e.Severity, "url": e.URL, "workspaceId": e.WorkspaceID, "applicationId": e.ApplicationID, "resourceId": e.ResourceID}
+	title, summary := Summary(e)
+	values := map[string]string{"event": string(raw), "id": e.ID, "type": e.Type, "severity": e.Severity, "url": e.URL, "workspaceId": e.WorkspaceID, "workspaceName": e.WorkspaceName, "applicationId": e.ApplicationID, "applicationName": e.ApplicationName, "resourceId": e.ResourceID, "title": title, "summary": summary}
 	var out strings.Builder
 	inString, escaped := false, false
 	for i := 0; i < len(template); {
@@ -426,7 +594,14 @@ func deliverEmail(ctx context.Context, c Config, e Event, id string) Result {
 	if err != nil {
 		return smtpFailure(err)
 	}
-	_, err = fmt.Fprintf(out, "From: %s\r\nTo: %s\r\nSubject: JustCD %s (%s)\r\nMessage-ID: <%s@justcd>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nEvent: %s\r\nSchema: v%d\r\nEvent ID: %s\r\nWorkspace: %s\r\nApplication: %s\r\nOccurred at: %s\r\n%s\r\n", c.From, strings.Join(c.To, ", "), e.Type, e.Severity, id, e.Type, e.SchemaVersion, e.ID, e.WorkspaceID, e.ApplicationID, e.OccurredAt.Format(time.RFC3339), e.URL)
+	title, _ := Summary(e)
+	if app, _ := subject(e); e.ApplicationID != "" {
+		title += ": " + app
+	}
+	// Names are member-controlled; a subject must stay on one header line.
+	title = strings.NewReplacer("\r", " ", "\n", " ").Replace(title)
+	body := strings.ReplaceAll(plainText(e, false), "\n", "\r\n")
+	_, err = fmt.Fprintf(out, "From: %s\r\nTo: %s\r\nSubject: [JustCD] %s\r\nMessage-ID: <%s@justcd>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n\r\nSeverity: %s\r\nOccurred at: %s\r\nEvent ID: %s (schema v%d)\r\n", c.From, strings.Join(c.To, ", "), mime.QEncoding.Encode("utf-8", title), id, body, e.Severity, e.OccurredAt.UTC().Format(time.RFC3339), e.ID, e.SchemaVersion)
 	if err != nil {
 		return smtpFailure(err)
 	}

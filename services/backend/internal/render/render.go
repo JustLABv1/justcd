@@ -568,31 +568,51 @@ func validateKustomizeSources(ctx context.Context, root, repositoryRoot string, 
 	return err
 }
 
-// prepareKustomizeSources validates the kustomization tree and downloads
-// remote helmCharts that need registry credentials.
+// kustomizeHelmPlan lists the helmCharts work to do before `kustomize build`:
+// remote charts to download with JustCD's registry credentials, and local
+// charts whose Chart.yaml dependencies may need `helm dependency build`.
+type kustomizeHelmPlan struct {
+	remoteCharts []kustomizeRemoteChart
+	localCharts  []string
+}
+
+// prepareKustomizeSources validates the kustomization tree, downloads remote
+// helmCharts that need registry credentials, and builds missing dependencies
+// of local helmCharts. Kustomize runs `helm template` on local charts as they
+// are, so undeclared vendoring would otherwise fail the render.
 func prepareKustomizeSources(ctx context.Context, root string, opts Options) error {
-	charts, err := inspectKustomizeSources(ctx, root, opts.RepositoryRoot, opts.KustomizeHelmEnabled, opts.RegistryCredentials)
+	plan, err := inspectKustomizeSources(ctx, root, opts.RepositoryRoot, opts.KustomizeHelmEnabled, opts.RegistryCredentials)
 	if err != nil {
 		return err
 	}
-	return prefetchKustomizeHelmCharts(ctx, charts, opts.RepositoryRoot, opts.RegistryCredentials)
+	if err := prefetchKustomizeHelmCharts(ctx, plan.remoteCharts, opts.RepositoryRoot, opts.RegistryCredentials); err != nil {
+		return err
+	}
+	for _, chartPath := range plan.localCharts {
+		if err := ensureHelmDependencies(ctx, chartPath, opts.RepositoryRoot, opts.RegistryCredentials); err != nil {
+			return fmt.Errorf("helmCharts %q: %w", filepath.Base(chartPath), err)
+		}
+	}
+	return nil
 }
 
 // inspectKustomizeSources validates every kustomization reachable from root
-// and returns the remote helmCharts that match a registry credential.
-func inspectKustomizeSources(ctx context.Context, root, repositoryRoot string, enableHelm bool, auths []RegistryAuth) ([]kustomizeRemoteChart, error) {
-	var remoteCharts []kustomizeRemoteChart
+// and returns the remote helmCharts that match a registry credential and the
+// local helmCharts found in the repository.
+func inspectKustomizeSources(ctx context.Context, root, repositoryRoot string, enableHelm bool, auths []RegistryAuth) (kustomizeHelmPlan, error) {
+	var plan kustomizeHelmPlan
+	localSeen := map[string]bool{}
 	repositoryRoot, err := filepath.EvalSymlinks(repositoryRoot)
 	if err != nil {
-		return nil, fmt.Errorf("repository root cannot be resolved: %w", err)
+		return plan, fmt.Errorf("repository root cannot be resolved: %w", err)
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("kustomization root cannot be resolved: %w", err)
+		return plan, fmt.Errorf("kustomization root cannot be resolved: %w", err)
 	}
 	rootRelative, err := filepath.Rel(repositoryRoot, root)
 	if err != nil || rootRelative == ".." || strings.HasPrefix(rootRelative, ".."+string(filepath.Separator)) {
-		return nil, errors.New("kustomization is outside repository root")
+		return plan, errors.New("kustomization is outside repository root")
 	}
 	pending := []string{root}
 	visited := map[string]bool{}
@@ -739,7 +759,18 @@ func inspectKustomizeSources(ctx context.Context, root, repositoryRoot string, e
 					if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
 						return errors.New("helmCharts chart name must be a single directory name")
 					}
-					if repo, _ := chart["repo"].(string); repo != "" {
+					home := chartHome
+					if !filepath.IsAbs(home) {
+						home = filepath.Join(base, filepath.FromSlash(home))
+					}
+					if repo, _ := chart["repo"].(string); repo == "" {
+						if chartPath, err := filepath.EvalSymlinks(filepath.Join(home, name)); err == nil && withinRepository(repositoryRoot, chartPath) && !localSeen[chartPath] {
+							if info, err := os.Stat(chartPath); err == nil && info.IsDir() {
+								localSeen[chartPath] = true
+								plan.localCharts = append(plan.localCharts, chartPath)
+							}
+						}
+					} else {
 						version, _ := chart["version"].(string)
 						if strings.TrimSpace(version) == "" {
 							return errors.New("remote helmCharts require a pinned version")
@@ -756,11 +787,7 @@ func inspectKustomizeSources(ctx context.Context, root, repositoryRoot string, e
 							if normalized.Version != version {
 								return fmt.Errorf("helmCharts %q: version must not contain surrounding whitespace", name)
 							}
-							home := chartHome
-							if !filepath.IsAbs(home) {
-								home = filepath.Join(base, filepath.FromSlash(home))
-							}
-							remoteCharts = append(remoteCharts, kustomizeRemoteChart{chart: normalized, untarDir: filepath.Join(home, name+"-"+version), reference: normalized.Reference()})
+							plan.remoteCharts = append(plan.remoteCharts, kustomizeRemoteChart{chart: normalized, untarDir: filepath.Join(home, name+"-"+version), reference: normalized.Reference()})
 						}
 					}
 					for _, field := range []string{"valuesFile", "chartHome"} {
@@ -790,10 +817,10 @@ func inspectKustomizeSources(ctx context.Context, root, repositoryRoot string, e
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
 	}
-	return remoteCharts, nil
+	return plan, nil
 }
 
 func validateKustomizePath(repositoryRoot, base, value string) error {

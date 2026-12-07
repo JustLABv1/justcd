@@ -196,10 +196,11 @@ func TestInspectKustomizeSourcesPlansCredentialedChartDownloads(t *testing.T) {
 		t.Fatal("private OCI chart accepted without a credential")
 	}
 	auths := []RegistryAuth{{Endpoint: "oci://registry.internal", Username: "u", Password: "p"}}
-	charts, err := inspectKustomizeSources(context.Background(), overlay, repo, true, auths)
+	plan, err := inspectKustomizeSources(context.Background(), overlay, repo, true, auths)
 	if err != nil {
 		t.Fatal(err)
 	}
+	charts := plan.remoteCharts
 	resolvedRepo, _ := filepath.EvalSymlinks(repo)
 	want := filepath.Join(resolvedRepo, "vendor", "podinfo-6.5.0")
 	if len(charts) != 1 || charts[0].untarDir != want || charts[0].chart.Reference() != "oci://registry.internal/charts/podinfo" {

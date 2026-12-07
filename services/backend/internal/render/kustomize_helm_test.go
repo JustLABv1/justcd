@@ -198,3 +198,48 @@ func TestKustomizeNamespaceOverrideBuildsForBoundTarget(t *testing.T) {
 		t.Fatalf("override rendered unexpected resources: %+v", resources)
 	}
 }
+
+func TestInspectKustomizeSourcesPlansLocalChartDependencies(t *testing.T) {
+	repo := t.TempDir()
+	overlay := filepath.Join(repo, "envs", "dev")
+	writeRenderTestFile(t, filepath.Join(overlay, "kustomization.yml"), "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nhelmGlobals:\n  chartHome: ../../apps\nhelmCharts:\n  - name: kairos\n  - name: missing\n")
+	writeRenderTestFile(t, filepath.Join(repo, "apps", "kairos", "Chart.yaml"), "apiVersion: v2\nname: kairos\nversion: 0.1.0\n")
+	plan, err := inspectKustomizeSources(context.Background(), overlay, repo, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedRepo, _ := filepath.EvalSymlinks(repo)
+	want := filepath.Join(resolvedRepo, "apps", "kairos")
+	if len(plan.localCharts) != 1 || plan.localCharts[0] != want {
+		t.Fatalf("local charts = %v, want [%s]", plan.localCharts, want)
+	}
+}
+
+func TestKustomizeHelmBuildsLocalChartDependencies(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	if _, err := exec.LookPath("kustomize"); err != nil {
+		if _, err := exec.LookPath("kubectl"); err != nil {
+			t.Skip("kustomize and kubectl are not installed")
+		}
+	}
+	repo := t.TempDir()
+	overlay := filepath.Join(repo, "envs", "dev")
+	writeRenderTestFile(t, filepath.Join(overlay, "kustomization.yml"), "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nhelmGlobals:\n  chartHome: ../../apps\nhelmCharts:\n  - name: kairos\n    releaseName: kairos\n")
+	writeRenderTestFile(t, filepath.Join(repo, "apps", "kairos", "Chart.yaml"), "apiVersion: v2\nname: kairos\nversion: 0.1.0\ndependencies:\n  - name: upstream\n    version: 1.0.0\n    repository: file://../../upstream\n")
+	writeRenderTestFile(t, filepath.Join(repo, "apps", "kairos", "values.yaml"), "{}\n")
+	writeRenderTestFile(t, filepath.Join(repo, "upstream", "Chart.yaml"), "apiVersion: v2\nname: upstream\nversion: 1.0.0\n")
+	writeRenderTestFile(t, filepath.Join(repo, "upstream", "templates", "configmap.yaml"), "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: upstream-rendered\n")
+	opts := Options{RepositoryRoot: repo, KustomizeHelmEnabled: true}
+	if err := prepareKustomizeSources(context.Background(), overlay, opts); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runKustomizeRenderer(context.Background(), overlay, repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "name: upstream-rendered") {
+		t.Fatalf("dependency not rendered: %s", output)
+	}
+}

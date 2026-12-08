@@ -82,6 +82,29 @@ export function RolloutHistory({ application, operations, plans, members, canDep
   const latestFailedSync = history?.items[0]?.status === "failed" && history.items[0].type === "sync" && page === 0 ? history.items[0].operationId : undefined
   const suggestions = [...new Set([application.revision, ...(history?.items.map((item) => item.revision ?? "") ?? []), ...plans.map((plan) => plan.plan.revision)].filter(Boolean))].slice(0, 20)
 
+  /** What a run offers, shared by its history row and its detail sheet. */
+  function controls(item: Deployment) {
+    const current = item.operationId === currentId
+    return {
+      current,
+      rollbackTarget: item.status === "succeeded" && !current ? item.rollbackTargetId : undefined,
+      restore: item.status === "failed" ? item.checkpointId : undefined,
+      canRetry: canDeploy && !application.decommissioning && item.operationId === latestFailedSync,
+      label: `${item.type === "rollback" ? "rollback" : "deployment"} of ${item.revision?.slice(0, 7) ?? "unknown revision"} from ${new Date(item.startedAt).toLocaleString()}`,
+    }
+  }
+
+  function sheetActions(item: Deployment) {
+    const { rollbackTarget, restore, canRetry } = controls(item)
+    const close = () => setInspected(null)
+    const buttons = [
+      canApprove && restore && <Button key="restore" variant="outline" disabled={blocked} loading={rollingBack === item.operationId} onClick={() => void rollback(item.operationId, { kind: "pre_operation", id: restore }).then((ok) => { if (ok) close() })}>Restore state before this run</Button>,
+      canRetry && <Button key="retry" disabled={blocked} loading={pendingAction === "retry-reconciliation"} onClick={() => { onRetry(item.operationId); close() }}>Retry</Button>,
+      canApprove && rollbackTarget && <Button key="rollback" disabled={blocked} loading={rollingBack === item.operationId} onClick={() => void rollback(item.operationId, { kind: "successful_sync", id: rollbackTarget }).then((ok) => { if (ok) close() })}>Roll back to this deployment</Button>,
+    ].filter(Boolean)
+    return buttons.length ? <>{buttons}</> : undefined
+  }
+
   async function rollback(id: string, target: RollbackRequest) {
     setRollingBack(id)
     try { return await onCreateRollbackPlan(target) } finally { setRollingBack(null) }
@@ -96,11 +119,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
             <Table.Head>Revision</Table.Head><Table.Head>Result</Table.Head><Table.Head>Changes</Table.Head><Table.Head>Started by</Table.Head><Table.Head>Deployed</Table.Head><Table.Head>Duration</Table.Head><Table.Head><span className="sr-only">Actions</span></Table.Head>
           </Table.Row></Table.Header>
           <Table.Body>{history.items.map((item) => {
-            const current = item.operationId === currentId
-            const rollbackTarget = item.status === "succeeded" && !current ? item.rollbackTargetId : undefined
-            const restore = item.status === "failed" ? item.checkpointId : undefined
-            const canRetry = canDeploy && !application.decommissioning && item.operationId === latestFailedSync
-            const label = `${item.type === "rollback" ? "rollback" : "deployment"} of ${item.revision?.slice(0, 7) ?? "unknown revision"} from ${new Date(item.startedAt).toLocaleString()}`
+            const { current, rollbackTarget, restore, canRetry, label } = controls(item)
             const more: ActionItem[] = [
               { label: "Show deployed resources", onSelect: () => setInspected(item) },
               ...(item.planId && plans.some((plan) => plan.id === item.planId) ? [{ label: "View plan", onSelect: () => onViewPlan(item.planId!) }] : []),
@@ -133,7 +152,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
     {history && history.total > pageSize && <Pagination aria-label="Rollout history pagination" count={Math.ceil(history.total / pageSize)} page={page + 1} onPageChange={(next) => setPage(next - 1)}>
       <Pagination.Status page={page + 1} pageSize={pageSize} total={history.total} />
     </Pagination>}
-    <DeploymentSheet applicationId={application.id} deployment={inspected} startedBy={inspected ? startedBy(inspected, members) : ""} onOpenChange={(open) => { if (!open) setInspected(null) }} />
+    <DeploymentSheet applicationId={application.id} deployment={inspected} startedBy={inspected ? startedBy(inspected, members) : ""} actions={inspected ? sheetActions(inspected) : undefined} onOpenChange={(open) => { if (!open) setInspected(null) }} />
     <AppDialog open={revisionOpen} onOpenChange={setRevisionOpen} busy={pendingAction === "rollback-plan"} title="Roll back to a Git revision" description="JustCD resolves the revision, renders it, and shows a create/update/delete diff for owner approval. Nothing changes until you apply the plan.">
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={async (event) => { event.preventDefault(); if (!revision.trim()) return; if (await rollback("custom", { kind: "git_revision", revision: revision.trim() })) { setRevision(""); setRevisionOpen(false) } }}>
         <FormField label="Git revision" htmlFor="rollout-git-revision">

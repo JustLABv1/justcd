@@ -45,7 +45,19 @@ observation, sync status (tracked revision and deployed commit), and the last
 sync with its result. The heading has one highlighted action for the next step:
 **Check for changes** when there is no current plan, or **Review N changes**
 when a current plan has changes. Everything else, including checking for changes
-again, is in the **⋯** menu. **Settings → Source** lists source, renderer, namespaces and sync policy.
+again, is in the **⋯** menu. On the **Changes** tab, **Check for changes** sits
+next to the plan picker instead. Above a plan's diff, its lifecycle runs from
+**Plan** (with its change count and expiry) through **Approval** and **Sync** to
+**Complete**, each step showing its state. A plan that Git or the cluster has
+overtaken is marked **Stale** (or **Expired**) in its Plan step, which also holds
+**View old diff**; the later steps then show as not reached. The step that
+comes next is highlighted and holds its action: **Approve** in the Approval step
+(with the faces of those who approved), then **Sync application** in the Sync
+step. When JustScan is connected, **Image scans** hangs off the Plan step as an
+optional side branch with dashed lines: **Scan images** starts the scans and
+**View images** lists each image with its result. Scanning never blocks approval
+or the sync. **Approval details** below it says why approval is required, who approved
+and who can approve. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its
 diff. When a resource is unhealthy because of another one (an Ingress in front

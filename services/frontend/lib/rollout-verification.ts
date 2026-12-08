@@ -12,7 +12,7 @@ type Tone = "success" | "destructive" | "warning" | "neutral"
 export function rolloutOutcome(deployment: Pick<Deployment, "status" | "verification" | "finishedAt" | "startedAt">): { label: string; tone: Tone; detail: string } {
   const verification = deployment.verification
   if (deployment.status !== "succeeded" || !verification) {
-    const tone: Tone = deployment.status === "succeeded" ? "success" : deployment.status === "failed" ? "destructive" : "neutral"
+    const tone: Tone = deployment.status === "succeeded" ? "success" : deployment.status === "failed" || deployment.status === "cancelled" ? "destructive" : "neutral"
     return { label: deployment.status, tone, detail: "" }
   }
   const finished = deployment.finishedAt ?? deployment.startedAt

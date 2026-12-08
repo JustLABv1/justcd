@@ -83,6 +83,8 @@ function StageIcon({ status, deadline, small = false }: { status: StageStatus; d
 /** Colour and motion of the line that leads into `next`, so the flow reads as progress travelling forward. */
 function edgeFor(previous: RunStage, next: RunStage): { color?: FlowColor; animated: boolean; dashed: boolean } {
   if (next.status === "failed" || next.status === "cancelled") return { color: "destructive", animated: false, dashed: false }
+  // Nothing travels into a step that will not run.
+  if (next.status === "skipped") return { animated: false, dashed: true }
   if (previous.status === "complete" && next.status === "complete") return { color: "success", animated: false, dashed: false }
   if (previous.status === "complete" && (next.status === "running" || next.status === "queued")) return { color: "primary", animated: true, dashed: true }
   if (previous.status === "complete") return { color: "success", animated: false, dashed: false }
@@ -142,7 +144,7 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
   const detailedNode = (stage: RunStage, position: { x: number; y: number }, options: { badge?: { label: string; color: BadgeColor }; content?: ReactNode; optional?: boolean } = {}) => {
     const deadline = deadlineState({ ...stage, expiresAt: stage.deadline })
     const isActive = stage.id === active
-    const badge = options.badge ?? (isActive && (stage.status === "pending" || stage.status === "queued") ? { label: "Next step", color: "primary" as const } : badgeFor[stage.status])
+    const badge = options.badge ?? stage.badge ?? (isActive && (stage.status === "pending" || stage.status === "queued") ? { label: "Next step", color: "primary" as const } : badgeFor[stage.status])
     const press = onStagePress && pressable.includes(stage.id) ? () => onStagePress(stage.id) : undefined
     const content = options.content ?? extras[stage.id]
     return <Flow.Node
@@ -161,7 +163,8 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
         // An optional step is never dimmed for not having run: it may never run.
         (stage.status === "pending" || stage.status === "skipped") && !isActive && !options.optional && "opacity-60",
         options.optional && "border-dashed",
-        (stage.status === "failed" || stage.status === "cancelled") && "border-destructive/50",
+        (stage.status === "failed" || stage.status === "cancelled" || stage.tone === "destructive") && "border-destructive/50",
+        stage.tone === "warning" && "border-warning/60",
         // Highlighted by class, not by the canvas's selection, which keeps the first node it was given.
         (isActive || stage.status === "running") && "border-primary shadow-md ring-2 ring-primary/25"
       )}
@@ -269,7 +272,7 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
     </div>
     <ol aria-label={label} className="sr-only">
       {stages.map((stage) => <li key={stage.id}>
-        {stage.title}: {stage.expiresAt ? stageCaption(stage, now) : statusLabels[stage.status]}
+        {stage.title}: {stage.expiresAt ? stageCaption(stage, now) : stage.badge?.label ?? statusLabels[stage.status]}
         {stage.time ? `, ${new Date(stage.time).toLocaleTimeString()}` : ""}
         {stage.details.map((detail) => `, ${detail.label} ${detail.value}`).join("")}
       </li>)}

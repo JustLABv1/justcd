@@ -300,6 +300,12 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
         : approvedBy.length > 0 ? <span className="truncate text-xs text-muted-foreground">{approvedByText}</span> : null}
     </> } : {}),
     ...(!waitingForApproval && !selectionDirty ? { apply: <Button size="sm" className="w-full" variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
+  } : planInactive && activePlan ? {
+    // A stale or expired plan says so in its Plan step, with the old diff and a fresh check beside it.
+    ready: <>
+      <Button size="sm" variant="outline" onClick={() => setExpandedExpiredPlan(expandedExpiredPlan === activePlan.id ? null : activePlan.id)}>{expandedExpiredPlan === activePlan.id ? "Hide old diff" : "View old diff"}</Button>
+      {!refresh && <Button size="sm" variant="ghost" onClick={onCreatePlan} loading={pendingAction === "create-plan"} disabled={busy || hasPendingOperation || !canDeploy || decommissioning}>Check again</Button>}
+    </>,
   } : {}
 
   const lifecycle = !plansLoading && plansError == null && (shownTask || activePlan) && <Card as="section" size="sm" aria-label={shownTask ? "Plan generation" : "Plan lifecycle"} className="mb-5 min-w-0"><Card.Content className="space-y-3">
@@ -313,6 +319,9 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
         branch={!shownTask && imageScans ? imageScansBranch(imageScans, "ready") : undefined}
         active={reviewing ? (selectionDirty ? undefined : waitingForApproval ? "approval" : "apply") : undefined}
       />
+      {planInactive && activePlan && <p role="status" className="border-t pt-3 text-sm text-muted-foreground">
+        {planExpired ? `This plan expired ${new Date(activePlan.expiresAt).toLocaleString()}` : "Git or the cluster changed since this plan was built"}, so it can no longer be approved or applied. {canDeploy ? `${refresh?.label ?? "Check for changes"} to build a fresh plan.` : "A workspace owner or deployer can build a fresh plan."}
+      </p>}
       {reviewing && activePlan && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-3">
         <p id="plan-apply-blocked-reason" role="status" className="min-w-0 flex-1 text-sm text-muted-foreground">
           {selectionDirty ? "Your selection changed. Save it to build a new plan; approvals start over."
@@ -344,15 +353,6 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
       : plansError != null ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm"><span>Plans could not be loaded.</span><Button size="sm" loading={retryingPlans} onClick={onRetryPlans}>Retry</Button></div>
       : !activePlan ? <EmptyState title="No review plan yet" description={`${refresh ? `${refresh.label} renders` : "A plan renders"} the Git manifests and compares them with the live, app-owned resources.`} />
       : <div className="space-y-5">
-        {planInactive && <Alert tone="warning" role="status">
-          <Alert.Icon />
-          <Alert.Title>{planExpired ? "Plan expired" : "Plan is stale"}</Alert.Title>
-          <Alert.Description>{planExpired ? `Expired ${new Date(activePlan.expiresAt).toLocaleString()}.` : "Git or the cluster changed since this plan was built."} It can no longer be approved or applied.{!canDeploy && " A workspace owner or deployer can generate a fresh plan."}</Alert.Description>
-          <Alert.Actions>
-            <Button size="sm" variant="outline" onClick={() => setExpandedExpiredPlan(expandedExpiredPlan === activePlan.id ? null : activePlan.id)}>{expandedExpiredPlan === activePlan.id ? "Hide old diff" : "View old diff"}</Button>
-            {!refresh && <Button size="sm" variant="outline" onClick={onCreatePlan} loading={pendingAction === "create-plan"} disabled={busy || hasPendingOperation || !canDeploy || decommissioning}>Check for changes</Button>}
-          </Alert.Actions>
-        </Alert>}
 
         {nothingToDeploy && <Alert tone="success" role="status">
           <Alert.Icon />

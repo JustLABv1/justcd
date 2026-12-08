@@ -43,6 +43,10 @@ export type RunStage = {
   caption?: string
   /** A call to action shown in place of the caption, in the accent colour. */
   action?: string
+  /** Replaces the badge a detailed node derives from its status, such as a stale plan's. */
+  badge?: { label: string; color: "primary" | "info" | "success" | "warning" | "destructive" | "muted" }
+  /** Draws the node with this role's border, so a stage that holds things up stands out. */
+  tone?: "warning" | "destructive"
   details: { label: string; value: string }[]
 }
 export type RunProgress = {
@@ -292,6 +296,10 @@ export function planLifecycleProgress({
       status: "complete",
       time: plan.createdAt,
       caption: `${changes} change${changes === 1 ? "" : "s"} · ${new Date(plan.createdAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`,
+      // A plan that can no longer be used says so where it stands, not in a separate notice.
+      ...(dead ? expired
+        ? { badge: { label: "Expired", color: "destructive" as const }, tone: "destructive" as const }
+        : { badge: { label: "Stale", color: "warning" as const }, tone: "warning" as const } : {}),
       // The expiry belongs to the plan, not to a step of its own.
       deadline: !applied && plan.status === "current" ? plan.expiresAt : undefined,
       details: [],
@@ -303,7 +311,7 @@ export function planLifecycleProgress({
       title: !applied && !approvalDone && !dead && !approvalPending && canApprove ? `Approval ${approved}/${required}` : "Approval",
       action: !applied && !approvalDone && !dead && !approvalPending && canApprove ? "Click to approve" : undefined,
       status: applied || approvalDone ? "complete" : dead ? "skipped" : approvalPending ? "running" : "queued",
-      caption: approvalPending && !approvalDone ? "Recording approval…" : applied ? (approvalDone ? `${approved} of ${required} approved` : "Approved") : approvalDone ? `${approved} of ${required} approved` : dead ? "Not needed" : `${approved} of ${required} approved`,
+      caption: approvalPending && !approvalDone ? "Recording approval…" : applied ? (approvalDone ? `${approved} of ${required} approved` : "Approved") : approvalDone ? `${approved} of ${required} approved` : dead ? "Not reached" : `${approved} of ${required} approved`,
       details: [],
     })
   stages.push(
@@ -320,13 +328,14 @@ export function planLifecycleProgress({
             : opStatus === "failed"
               ? operation?.progress?.cancelRequested ? "Stopped" : "Failed"
               : opStatus === "pending" ? "Applies the changes to the cluster"
+              : opStatus === "skipped" ? "Not reached"
               : undefined,
       details: [],
     },
     {
       id: "complete",
       title: "Complete",
-      caption: opStatus === "complete" ? undefined : opStatus === "pending" ? "After the sync finishes" : undefined,
+      caption: opStatus === "complete" ? undefined : opStatus === "pending" ? "After the sync finishes" : opStatus === "skipped" ? "Not reached" : undefined,
       status: opStatus === "complete" ? "complete" : opStatus === "failed" || opStatus === "cancelled" ? "skipped" : opStatus === "skipped" ? "skipped" : "pending",
       time: operation?.status === "succeeded" ? operation.finishedAt : undefined,
       details: [],

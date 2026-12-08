@@ -48,7 +48,9 @@ when a current plan has changes. Everything else, including checking for changes
 again, is in the **⋯** menu. On the **Changes** tab, **Check for changes** sits
 next to the plan picker instead. Above a plan's diff, its lifecycle runs from
 **Plan** (with its change count and expiry) through **Approval** and **Sync** to
-**Complete**, each step showing its state. The step that
+**Complete**, each step showing its state. A plan that Git or the cluster has
+overtaken is marked **Stale** (or **Expired**) in its Plan step, which also holds
+**View old diff**; the later steps then show as not reached. The step that
 comes next is highlighted and holds its action: **Approve** in the Approval step
 (with the faces of those who approved), then **Sync application** in the Sync
 step. When JustScan is connected, **Image scans** hangs off the Plan step as an

@@ -825,3 +825,31 @@ export type Digest = {
   model?: string
   generatedAt?: string
 }
+
+/** One finished sync or rollback run in the rollout history (`/applications/{id}/deployments`). */
+export type Deployment = {
+  operationId: string
+  planId?: string
+  type: "sync" | "rollback"
+  status: "succeeded" | "failed" | "cancelled"
+  message: string
+  actorId?: string
+  revision?: string
+  startedAt: string
+  finishedAt?: string
+  errorCode?: string
+  creates: number
+  updates: number
+  deletes: number
+  resourceCount: number
+  /** Restores the state this run produced (successful runs). */
+  rollbackTargetId?: string
+  /** Restores the state before this run (failed runs with a checkpoint). */
+  checkpointId?: string
+  rollbackRevision?: string
+  trigger?: { provider: string; ref: string; reportedCommit: string }
+  failedResources: number
+}
+
+/** Result of `POST /applications/{id}/resource-sync`. */
+export type ResourceSyncResult = { status: "queued" | "review_required" | "up_to_date"; operation?: Operation; plan?: PlanRecord }

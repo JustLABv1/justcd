@@ -1156,6 +1156,21 @@ paths:
         '202': { description: Fresh plan queued or requires review }
         '409': { description: Operation is active or is not eligible for retry }
         '422': { description: A fresh plan could not be calculated }
+  /applications/{applicationID}/resource-sync:
+    post:
+      summary: Sync or retry one resource with a newly calculated plan (deployer or owner)
+      description: Builds a fresh plan from the tracked Git revision that excludes every change except the given resource identity. The plan is queued when it needs no review; otherwise it is returned for approval. Deletion plans and pull request previews are rejected.
+      responses:
+        '200': { description: The resource already matches Git }
+        '202': { description: Plan queued (status queued, with operation) or requires review (status review_required, with plan) }
+        '409': { description: An operation is active, or the application is being deleted }
+        '422': { description: The plan could not be calculated }
+  /applications/{applicationID}/deployments:
+    get:
+      summary: Rollout history of finished sync and rollback runs, newest first
+      description: Each entry carries the deployed revision, change counts, the actor, and the rollback target or pre-run checkpoint that restores it. Supports limit (1–100, default 20) and offset.
+      responses:
+        '200': { description: Items, total and hasMore }
   /applications/{applicationID}/rollback-targets:
     get:
       summary: List recorded successful deployments and failed-operation checkpoints

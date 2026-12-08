@@ -264,7 +264,7 @@ verified screens, remaining checks and retained library gaps. An import audit is
 ## 10. Lessons from the application overview review (2026-11-09)
 
 These user corrections guide the rest of the migration. Reuse the corrected patterns in
-`components/application/overview-tab.tsx`; review the entire composition, not just the component.
+`components/application/status-strip.tsx` (the compact status Cards that replaced the Overview tab); review the entire composition, not just the component.
 
 | Rejected result | Required pattern | Reason |
 | --- | --- | --- |

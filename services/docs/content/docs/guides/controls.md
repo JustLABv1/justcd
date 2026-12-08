@@ -35,7 +35,31 @@ for the current operation to finish before making a manual hotfix. Automatic
 sync stays paused until an owner selects **Resume reconciliation**. Explicit,
 reviewed manual syncs are still available while paused.
 
-The **Topology** tab offers actions for namespaced managed resources: rescale
+## Application page
+
+The application page opens on its **Resources** view, below a status panel with
+four cards: app health, sync status (tracked revision and deployed commit), the
+last sync with its result, and the destination cluster with its connection state
+and namespaces. **Details** in the header lists source, renderer and sync policy.
+Resources show as a tree or as a list; select one to see its health, its result
+in the last sync or rollback (status, attempts, the Kubernetes error), and its
+diff.
+
+**Sync resource** (or **Retry resource** after a failure) reconciles one
+resource on its own. JustCD builds a fresh plan from the tracked revision that
+excludes every other change. When no review is required it is queued at once;
+otherwise the plan opens in **Changes** for approval. The same is available as
+`POST /api/v1/applications/{applicationID}/resource-sync` with `{"identity": …}`.
+
+The **History** tab starts with the rollout history: every finished sync and
+rollback with its revision, change counts, who started it and how long it took.
+The deployment the cluster runs now is marked **Current**. **Rollback** on an
+earlier successful deployment creates a reviewed rollback plan; failed runs offer
+**Retry** and, under the row menu, a restore of the state before the run.
+**Roll back to revision…** accepts any branch, tag or commit. The data is
+available from `GET /api/v1/applications/{applicationID}/deployments`.
+
+The **Resources** view offers actions for namespaced managed resources: rescale
 Deployments and StatefulSets (including zero replicas), redeploy Deployments,
 StatefulSets and DaemonSets by restarting their current pod template, and delete
 live resources. Every action pauses the whole application before changing

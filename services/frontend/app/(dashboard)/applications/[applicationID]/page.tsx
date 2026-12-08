@@ -12,15 +12,17 @@ import { useParams, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Tabs, TabsBadge, TabsList, TabsTrigger, TabsContent } from "@/components/panelui/tabs"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDataTransferHorizontalIcon, Edit02Icon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
+import { ArrowDataTransferHorizontalIcon, Edit02Icon, InformationCircleIcon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
 import { ActionMenu } from "@/components/action-menu"
 import { ConvertToProfileDialog } from "@/components/applications/convert-to-profile"
-import { ActivityTab } from "@/components/application/activity-tab"
+import { HistoryTab } from "@/components/application/history-tab"
+import { AppDetailsSheet } from "@/components/application/app-details-sheet"
+import { ApplicationStatusStrip } from "@/components/application/status-strip"
+import { useClusterStatuses } from "@/hooks/use-cluster-statuses"
 import { AttentionBar } from "@/components/application/attention-bar"
 import { ChangesTab } from "@/components/application/changes-tab"
 import { diffId, isClaimable, sameIdentity, type IgnorePrefill, type NewIgnore } from "@/components/application/helpers"
 import { OperationBar, type RollbackRequest } from "@/components/application/operation-bar"
-import { OverviewTab } from "@/components/application/overview-tab"
 import { OwnershipConflictDialog } from "@/components/application/ownership-conflict-dialog"
 import { applicationResourceNodes } from "@/lib/topology-view"
 import { deriveApplicationStatus } from "@/lib/application-status"
@@ -42,9 +44,10 @@ import { ErrorDetailsButton } from "@/components/error-details"
 import { ErrorNotice } from "@/components/workspace-ui"
 import { useToast } from "@/components/toast-provider"
 import { APIError, api, apiDelete, apiPost, errorMessage, taskError } from "@/lib/api"
+import { identityKey } from "@/lib/topology-view"
 import { BranchTestControls } from "@/components/branch-test-controls"
 import { PullRequestsWorkspace } from "@/components/pull-requests-workspace"
-import type { RecreationSelection, Application, ApplicationHealthTransition, BackgroundTask, FieldExclusion, Identity, IgnoreRule, IgnoreSelector, ListResponse, ManagedResource, Operation, OwnershipConflict, PlanApprovalSummary, PlanRecord, Workspace, WorkspaceMember, ResourceTopology, RollbackTarget } from "@/lib/types"
+import type { RecreationSelection, Application, ApplicationHealthTransition, BackgroundTask, FieldExclusion, Identity, IgnoreRule, IgnoreSelector, ListResponse, ManagedResource, Operation, ResourceSyncResult, OwnershipConflict, PlanApprovalSummary, PlanRecord, Workspace, WorkspaceMember, ResourceTopology, RollbackTarget } from "@/lib/types"
 
 export default function ApplicationDetailPage() {
   const { applicationID } = useParams<{ applicationID: string }>()
@@ -59,6 +62,7 @@ export default function ApplicationDetailPage() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const { publication, failed: publicationFailed } = usePublication(application?.labels?.["justcd.io/published"] === "true" && (workspace?.role === "owner" || workspace?.role === "deployer") ? application.id : undefined)
   const publishingInProgress = isPublishingInProgress(publication)
+  const clusterStatuses = useClusterStatuses(application ? [application.workspaceId] : [])
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMember[]>([])
   const [plans, setPlans] = useState<PlanRecord[]>([])
   const [activePlan, setActivePlan] = useState<PlanRecord | null>(null)
@@ -90,13 +94,15 @@ export default function ApplicationDetailPage() {
   const [selectedConflictKeys, setSelectedConflictKeys] = useState<string[]>([])
   const conflictEpoch = useRef(0)
   const loadEpoch = useRef(0)
-  const [activeTab, setActiveTab] = useState("overview")
+  const [activeTab, setActiveTab] = useState("topology")
   const activeTabRef = useRef(activeTab)
   // createPlan reports its own result and opens Changes; the task callback must not add a second message.
   const userPlanRef = useRef(false)
   useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
   const [settingsSection, setSettingsSection] = useState("")
   const [healthOpen, setHealthOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [syncingResource, setSyncingResource] = useState("")
   const [headerCollapsed, setHeaderCollapsed] = useState(false)
   const wideHeader = useMediaQuery("(min-width: 640px)")
   const [conflictOpen, setConflictOpen] = useState(false)
@@ -141,7 +147,8 @@ export default function ApplicationDetailPage() {
   useEffect(() => {
     const readTab = () => {
       const value = new URLSearchParams(window.location.search).get("tab")
-      setActiveTab(value === "components" ? "topology" : ["overview", "topology", "changes", "activity", "pull-requests", "publishing", "settings"].includes(value ?? "") ? value! : "overview")
+      // The resource view is the landing tab; "overview" and "components" are kept for older links.
+      setActiveTab(["topology", "changes", "activity", "pull-requests", "publishing", "settings"].includes(value ?? "") ? value! : "topology")
       setSettingsSection(new URLSearchParams(window.location.search).get("section") ?? "")
     }
     readTab()
@@ -153,7 +160,7 @@ export default function ApplicationDetailPage() {
     setActiveTab(value)
     setSettingsSection(section)
     const url = new URL(window.location.href)
-    if (value === "overview") url.searchParams.delete("tab")
+    if (value === "topology") url.searchParams.delete("tab")
     else url.searchParams.set("tab", value)
     if (value === "settings" && section) url.searchParams.set("section", section)
     else url.searchParams.delete("section")
@@ -724,6 +731,24 @@ export default function ApplicationDetailPage() {
     finally { setBusy(false); setPendingAction("") }
   }
 
+  async function syncResource(identity: Identity) {
+    const key = identityKey(identity)
+    setSyncingResource(key); setPendingAction("resource-sync")
+    try {
+      const result = await apiPost<ResourceSyncResult>(`/api/v1/applications/${encodeURIComponent(applicationID)}/resource-sync`, { identity })
+      if (result.plan) {
+        setPlans((current) => [result.plan!, ...current.filter((item) => item.id !== result.plan!.id)])
+        setActivePlan(result.plan)
+      }
+      if (result.operation) setOperations((current) => [result.operation!, ...current.filter((item) => item.id !== result.operation!.id)])
+      if (result.status === "up_to_date") toast.success(`${identity.kind} ${identity.name} already matches Git.`)
+      else if (result.status === "review_required") { toast.withAction(`A plan for ${identity.kind} ${identity.name} needs review before it is synced.`, "Review", () => selectTab("changes")) }
+      else toast.success(`Sync queued for ${identity.kind} ${identity.name}.`)
+      await refreshSummary()
+    } catch (cause) { toast.error(errorMessage(cause), cause) }
+    finally { setSyncingResource(""); setPendingAction("") }
+  }
+
   async function pauseSync() {
     setBusy(true); setPendingAction("pause-sync")
     try {
@@ -785,7 +810,7 @@ export default function ApplicationDetailPage() {
   const createPlanDisabled = Boolean(application && (busy || hasPendingOperation || (application.decommissioning || application.configurationMissing
     ? !canApprove
     : !canDeploy || (namespaceMismatch && !application.kustomizeNamespaceOverride))))
-  const aiInAttention: boolean = Boolean(application?.statusIssues?.length) && activeTab === "overview"
+  const aiInAttention: boolean = Boolean(application?.statusIssues?.length) && activeTab === "topology"
   const appStatus = application ? deriveApplicationStatus(application, { plan: latestPlan ?? null, conflictCount: ownershipConflict ? ownershipConflicts.length : 0 }) : null
   const planBlockedByNamespace = Boolean(application && namespaceMismatch && !application.kustomizeNamespaceOverride)
 
@@ -794,7 +819,7 @@ export default function ApplicationDetailPage() {
   // The page header's filled action is for the next step only: a missing or outdated plan.
   // With a current plan the next step is reviewing it (the plan card); when up to date there is none.
   const refreshIsNextStep = !latestPlan || appStatus?.plan.state === "stale" || appStatus?.plan.state === "expired"
-  const refreshVariant = (activeTab === "overview" || activeTab === "activity") && refreshIsNextStep && plansError == null ? "default" : "outline"
+  const refreshVariant = (activeTab === "topology" || activeTab === "activity") && refreshIsNextStep && plansError == null ? "default" : "outline"
   const refreshLabel = latestPlan || plansError != null ? "Refresh plan" : "Create plan"
   const runtimeIssue = appStatus ? runtimeProblem(appStatus) : false
   const headerActions = application && <>
@@ -806,6 +831,7 @@ export default function ApplicationDetailPage() {
           <TooltipContent>Choose a namespace override before refreshing the plan</TooltipContent>
         </Tooltip>
         : <Button variant={refreshVariant} loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>}
+      <Button variant="outline" onClick={() => setDetailsOpen(true)}><HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">Details</span></Button>
       {(canApprove || canUploadSource) && <ActionMenu label="More actions" items={[
         ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
         ...(canApprove && manualPublication && !application.decommissioning ? [
@@ -827,22 +853,23 @@ export default function ApplicationDetailPage() {
       {wideHeader && <ScrollHeader.Actions>{headerActions}</ScrollHeader.Actions>}
     </ScrollHeader.Bar>
     <ScrollHeader.Large className="px-0 pb-0">
-      <PageHeading title={application?.name ?? "Application not found"} description={application && activeTab === "overview" ? <>Cluster <span className="text-foreground">{application.clusterName || application.clusterId}</span> · {application.namespaces.length === 1 ? "Namespace" : "Namespaces"} <span className="text-foreground">{application.namespaces.map((binding) => binding.namespace).join(", ") || "none"}</span></> : ""} badge={application && <div className="flex flex-wrap items-center gap-3"><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} metadata={application && <RuntimeHealthStrip application={application} status={appStatus!} healthHistory={healthHistory} reconnecting={Boolean(topologyError)} open={healthOpen} onOpenChange={setHealthOpen} />} actions={!wideHeader ? headerActions : undefined} />
+      <PageHeading title={application?.name ?? "Application not found"} description="" badge={application && <div className="flex flex-wrap items-center gap-3"><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} metadata={application && <RuntimeHealthStrip badges={false} application={application} status={appStatus!} healthHistory={healthHistory} reconnecting={Boolean(topologyError)} open={healthOpen} onOpenChange={setHealthOpen} />} actions={!wideHeader ? headerActions : undefined} />
     </ScrollHeader.Large>
     {error != null && <ErrorNotice error={error} />}
-    {application && <AttentionBar compact={activeTab !== "overview"} runtimeProblem={runtimeIssue} onViewResources={() => selectTab("topology")} onOpenHealth={() => setHealthOpen(true)} operation={!loading && visibleOperation?.status === "failed" && !(activeTab === "changes" && visibleOperation.planId === activePlan?.id) ? operationBar(true) : undefined} application={application} latestOperation={latestOperation} canDeploy={canDeploy} onRetryReconciliation={() => void retryReconciliation()} onViewActivity={activeTab === "activity" ? undefined : () => selectTab("activity")} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} plansError={plansError} retryingPlans={retryingPlans} onRetryPlans={() => void retryPlans()}
+    {application && <AttentionBar compact={activeTab !== "topology"} runtimeProblem={runtimeIssue} onViewResources={() => selectTab("topology")} onOpenHealth={() => setHealthOpen(true)} operation={!loading && visibleOperation?.status === "failed" && !(activeTab === "changes" && visibleOperation.planId === activePlan?.id) ? operationBar(true) : undefined} application={application} latestOperation={latestOperation} canDeploy={canDeploy} onRetryReconciliation={() => void retryReconciliation()} onViewActivity={activeTab === "activity" ? undefined : () => selectTab("activity")} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} plansError={plansError} retryingPlans={retryingPlans} onRetryPlans={() => void retryPlans()}
         conflictCount={ownershipConflict ? ownershipConflicts.length : 0} onReviewConflicts={() => setConflictOpen(true)}
         namespaceMismatch={namespaceMismatch} kustomizeNamespace={kustomization?.namespace} onReviewNamespaceSetting={() => selectTab("settings", "render")}
         onCancelDecommission={() => void cancelDecommission()}
         aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
         resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} onReviewOwners={() => selectTab("settings", "owners")} />}
+      {application && appStatus && <div className="mb-5"><ApplicationStatusStrip application={application} status={appStatus} topology={topology} topologyPending={pendingData.topology} plans={plans} operations={operations} operationsPending={pendingData.operations} operationsError={operationsError} members={workspaceMembers} cluster={clusterStatuses[application.clusterId]} canDeploy={canDeploy} busy={busy || hasPendingOperation} onOpenHealth={() => setHealthOpen(true)} onSelectTab={(tab) => selectTab(tab)} onRetry={() => void retryReconciliation(operations.find((operation) => operation.type !== "resource_action")?.id)} /></div>}
+      {application && <AppDetailsSheet application={application} open={detailsOpen} onOpenChange={setDetailsOpen} canUpgradeProfile={canDeploy} onConfigure={() => selectTab("settings")} onOpenHistory={() => selectTab("activity")} />}
       <Tabs value={activeTab} onValueChange={(value) => selectTab(String(value))} className="min-w-0">
         {application && <TabsList aria-label="Application views">
           {[
-            { id: "overview", label: "Overview" },
             { id: "topology", label: "Resources", count: pendingData.topology ? undefined : topology ? applicationResourceNodes(topology).length : undefined },
             { id: "changes", label: "Changes", count: pendingData.plans || plansError != null ? undefined : appStatus?.plan.state === "current" ? latestPlan!.plan.changes.length + (latestPlan?.plan.ignored?.length ?? 0) : latestPlan ? undefined : 0 },
-            { id: "activity", label: "Activity" },
+            { id: "activity", label: "History" },
             ...(application.labels?.["justcd.io/published"] === "true" && canDeploy ? [{ id: "publishing", label: "Publishing" }] : []),
             { id: "pull-requests", label: "Pull requests" },
             { id: "settings", label: "Settings" },
@@ -863,9 +890,6 @@ export default function ApplicationDetailPage() {
       {ownershipConflict && <OwnershipConflictDialog open={conflictOpen} onOpenChange={setConflictOpen} conflicts={ownershipConflicts} applicationId={application.id} canApprove={canApprove} busy={busy} selectedKeys={selectedConflictKeys} onSelectedKeysChange={setSelectedConflictKeys} claimableKeys={claimableConflictKeys} onAdopt={adoptConflict} onAdoptSelected={adoptSelectedConflicts} onConfigureIgnore={configureConflictIgnore} />}
     </>}
     {!loading && application && <>
-        <TabsContent value="overview" className="outline-none">
-          <OverviewTab canUpgradeProfile={canDeploy} status={appStatus!} application={application} plans={plans} members={workspaceMembers} plansError={plansError} retryingPlans={retryingPlans} topology={topology} topologyError={topologyError} pending={{ topology: pendingData.topology, plans: pendingData.plans, operations: pendingData.operations }} operations={operations} operationsError={operationsError} onRetryPlans={() => void retryPlans()} onSelectTab={(tab) => selectTab(tab)} onOpenHealth={() => setHealthOpen(true)} />
-        </TabsContent>
 
         {application.labels?.["justcd.io/published"] === "true" && canDeploy && <TabsContent value="publishing" className="outline-none">
           <PublishingProgress publication={publication} failed={publicationFailed} onReview={() => selectTab("changes")} />
@@ -874,7 +898,7 @@ export default function ApplicationDetailPage() {
         <TabsContent value="topology" className="outline-none">
       {pendingData.topology || pendingData.resources || pendingData.plans || pendingData.operations ? <SectionLoading label="Loading the resource map" /> : <>
       {topologyError && <Alert tone="warning" className="mb-4"><Alert.Icon /><Alert.Title>Runtime updates interrupted. Retrying automatically; the map retains the last available observation.</Alert.Title><Alert.Actions><ErrorDetailsButton error={topologyError} /></Alert.Actions></Alert>}
-      <ResourceMap stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
+      <ResourceMap canSyncResources={canDeploy && !application.configurationMissing} onSyncResource={(identity) => void syncResource(identity)} syncingResource={syncingResource} stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
         setTopologyRefreshing(true)
         void api<ResourceTopology>(`/api/v1/applications/${encodeURIComponent(applicationID)}/topology?refresh=1`).then((result) => {
           setTopology(result); setTopologyError(null)
@@ -910,7 +934,7 @@ export default function ApplicationDetailPage() {
         </TabsContent>
 
         <TabsContent value="activity" className="outline-none">
-          <ActivityTab key={application.id} application={application} operations={operations} operationsLoading={pendingData.operations} plans={plans} members={workspaceMembers} onViewPlan={(planId) => { const plan = plans.find((item) => item.id === planId); if (plan) { setApprovalSummary(null); setActivePlan(plan) } selectTab("changes") }} rollbackTargets={rollbackTargets} rollbackLoading={pendingData.rollback} canDeploy={canDeploy} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} onRetryReconciliation={(operationId) => void retryReconciliation(operationId)} onCreateRollbackPlan={createRollbackPlan} />
+          <HistoryTab key={application.id} application={application} operations={operations} operationsLoading={pendingData.operations} plans={plans} members={workspaceMembers} onViewPlan={(planId) => { const plan = plans.find((item) => item.id === planId); if (plan) { setApprovalSummary(null); setActivePlan(plan) } selectTab("changes") }} rollbackTargets={rollbackTargets} canDeploy={canDeploy} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} onRetryReconciliation={(operationId) => void retryReconciliation(operationId)} onCreateRollbackPlan={createRollbackPlan} />
         </TabsContent>
 
         <TabsContent value="pull-requests" className="outline-none">

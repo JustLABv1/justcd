@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowUpRight01Icon, ArrowLeft01Icon, ArrowRight01Icon, Alert02Icon, InformationCircleIcon, Cancel01Icon, FilterHorizontalIcon, Search01Icon, FocusPointIcon, FullScreenIcon, RefreshIcon, Layers01Icon, Settings02Icon, Globe02Icon, DatabaseIcon, CubeIcon, Router02Icon, ServerStack01Icon, Files01Icon, FileTextIcon, Key01Icon, Shield01Icon, Clock01Icon, PlayIcon, Route01Icon, WorkflowSquare04Icon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon, Menu01Icon, HierarchySquare01Icon, ArrowLeft01Icon, ArrowRight01Icon, Alert02Icon, InformationCircleIcon, Cancel01Icon, FilterHorizontalIcon, Search01Icon, FocusPointIcon, FullScreenIcon, RefreshIcon, Layers01Icon, Settings02Icon, Globe02Icon, DatabaseIcon, CubeIcon, Router02Icon, ServerStack01Icon, Files01Icon, FileTextIcon, Key01Icon, Shield01Icon, Clock01Icon, PlayIcon, Route01Icon, WorkflowSquare04Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Menu } from "@/components/panelui/menu"
@@ -10,9 +10,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/panelui/button"
 import { Inspector } from "@/components/panelui/inspector"
 import { Toolbar } from "@/components/panelui/toolbar"
+import { Table } from "@/components/panelui/table"
 import { Workbench, useWorkbench } from "@/components/panelui/workbench"
 import { Disclosure } from "@/components/ui/collapsible"
 import { StatusBadge } from "@/components/ui-kit"
+import { ago } from "@/lib/relative-time"
 import { runtimeSignal } from "@/lib/topology-map"
 import { ContainerList } from "./container-list"
 import styles from "./resource-map.module.css"
@@ -148,8 +150,10 @@ function OpenInspector({ open }: { open: boolean }) {
   return null
 }
 
-export function ResourceMap({ application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts }: {
+export function ResourceMap({ application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts, canSyncResources = false, onSyncResource, syncingResource }: {
   stalePlan?: PlanRecord | null; conflicts?: Identity[]; onReviewConflicts?: () => void
+  /** Sync or retry one resource from the current Git revision (deployer or owner). */
+  canSyncResources?: boolean; onSyncResource?: (identity: Identity) => void; syncingResource?: string
   canManageResources?: boolean; resourceActionsDisabled?: boolean; onResourceActionComplete?: () => Promise<void>
   application: Application; plan: PlanRecord | null; inventory: ManagedResource[]; operations: Operation[]
   topology: ResourceTopology | null; onViewDiff: (identity: Identity) => void; onRefresh: () => void; refreshing: boolean
@@ -157,6 +161,7 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [mode, setMode] = useState("all")
+  const [view, setView] = useState<"tree" | "list">("tree")
   const [focus, setFocus] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [notice, setNotice] = useState("")
@@ -169,7 +174,16 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const toneFor = (node: TopologyNode) => healthTone(node)
   const operation = operations.find((item) => item.planId === plan?.id)
   const running = operation && ["running", "queued"].includes(operation.status)
-  const stateFor = (node: TopologyNode) => syncState(node, plan, operation)
+  // The latest sync or rollback run, whatever plan it applied: its per-resource results drive failure and retry.
+  const lastRun = operations.find((item) => item.type !== "resource_action")
+  const runResults = useMemo(() => new Map((lastRun?.progress?.resources ?? []).map((result) => [identityKey(result.identity), result])), [lastRun])
+  const resultFor = (node: TopologyNode) => runResults.get(identityKey(node.identity))
+  const stateFor = (node: TopologyNode): SyncState => {
+    const result = resultFor(node)
+    if (lastRun?.status === "failed" && result?.status === "failed") return "failed"
+    if (lastRun && ["running", "queued"].includes(lastRun.status) && (result?.status === "running" || result?.status === "retrying")) return "syncing"
+    return syncState(node, plan, operation)
+  }
   const planned = useMemo(() => new Set(((plan ?? stalePlan)?.plan.changes ?? []).map((change) => identityKey(change.identity))), [plan, stalePlan])
   const conflictKeys = useMemo(() => new Set(conflicts.map(identityKey)), [conflicts])
   const isConflict = (node: TopologyNode) => conflictKeys.has(identityKey(node.identity))
@@ -181,6 +195,8 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const selected = graph.nodes.find((node) => node.id === selectedId)
   const selectedManagedResource = selected && inventory.find((resource) => identityKey(resource.identity) === identityKey(selected.identity))
   const related = useMemo(() => selectedId ? relatedNodes(graph, selectedId) : new Set<string>(), [graph, selectedId])
+  const listed = graph.nodes.filter((node) => (!query.trim() || `${node.identity.kind} ${node.identity.namespace} ${node.identity.name}`.toLowerCase().includes(query.trim().toLowerCase())) &&
+    (mode === "all" || (mode === "observed" ? observed(node) : mode === "conflicts" ? isConflict(node) : isChanged(node))))
   const matches = new Set(graph.nodes.filter((node) => `${node.identity.kind} ${node.identity.namespace} ${node.identity.name}`.toLowerCase().includes(query.trim().toLowerCase())).map((node) => node.id))
   async function toggleFullscreen() {
     try { if (document.fullscreenElement === root.current) await document.exitFullscreen(); else await root.current?.requestFullscreen() }
@@ -197,6 +213,9 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const conflictCount = graph.nodes.filter(isConflict).length
   const filters = [["all", "All", 0], ["changes", "Changes", changedCount], ["observed", "Observed", observedCount], ["conflicts", "Conflicts", conflictCount]] as const
 
+  const selectedResult = selected ? resultFor(selected) : undefined
+  // Only resources JustCD manages from Git can be synced on their own: a change in the plan, or a failed result to retry.
+  const selectedSyncable = Boolean(selected && canSyncResources && onSyncResource && !application.decommissioning && (stateFor(selected) === "failed" || planned.has(identityKey(selected.identity))))
   const details = selected ? (
 <aside aria-label="Resource details" className={`${styles.inspector} min-w-0 space-y-5`}>
         <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/40 text-muted-foreground"><HugeiconsIcon icon={iconFor(selected.identity.kind)} strokeWidth={1.6} className="size-5" aria-hidden="true" /></span><div className="min-w-0"><p className="text-sm font-medium uppercase tracking-widest text-muted-foreground">{selected.identity.kind}</p><h3 className="mt-1 break-all text-base font-semibold">{selected.identity.name}</h3></div></div><ResourceDetailsClose onClose={() => { setSelectedId(null); setFocus(false) }} /></div>
@@ -205,6 +224,12 @@ export function ResourceMap({ application, plan, inventory, operations, topology
           <div className="flex items-start gap-2"><i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${runtimeDot(selected)}`} /><div className="min-w-0"><p className="text-xs text-muted-foreground">Runtime</p><p className={`text-sm font-medium break-words ${toneFor(selected)}`}>{healthFor(selected)}</p></div></div>
           <dl className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs"><div className="flex items-center gap-2"><dt className="text-muted-foreground">Sync</dt><dd><StatusBadge status={labels[stateFor(selected)]} /></dd></div>{application.autoSyncPaused && <div className="flex items-center gap-2"><dt className="text-muted-foreground">Auto-sync</dt><dd><StatusBadge status="Paused" /></dd></div>}</dl>
         </div>
+        {selectedResult && <section aria-label="Last sync result" className="space-y-2">
+          <h4 className="text-sm font-semibold">Last {lastRun?.type === "rollback" ? "rollback" : "sync"}</h4>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><StatusBadge status={selectedResult.status} /><span>{selectedResult.action}{selectedResult.attemptCount > 1 ? ` · attempt ${selectedResult.attemptCount}` : ""}{selectedResult.finishedAt ? ` · ${ago(selectedResult.finishedAt)}` : ""}</span></div>
+          {(selectedResult.failureDetail || selectedResult.message) && <p className={`text-sm break-words ${selectedResult.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{selectedResult.failureDetail || selectedResult.message}</p>}
+        </section>}
+        {selectedSyncable && <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" loading={syncingResource === identityKey(selected.identity)} disabled={resourceActionsDisabled || Boolean(syncingResource)} onClick={() => onSyncResource?.(selected.identity)}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" />{selectedResult?.status === "failed" ? "Retry resource" : "Sync resource"}</Button></div>}
         {(plan ?? stalePlan)?.plan.changes.some((change) => identityKey(change.identity) === identityKey(selected.identity)) && <Button type="button" variant="outline" onClick={async () => { if (document.fullscreenElement === root.current) await document.exitFullscreen(); onViewDiff(selected.identity) }}>View diff<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden="true" /></Button>}
         {operation && <p className="text-sm text-muted-foreground">Plan operation: {operation.status} · {new Date(operation.finishedAt || operation.startedAt).toLocaleString()}</p>}
         {canManageResources && onResourceActionComplete && selectedManagedResource?.identity.namespace && !selectedManagedResource.identity.clusterScoped && <ResourceActions key={selectedManagedResource.uid} applicationID={application.id} resource={selectedManagedResource} disabled={resourceActionsDisabled} onComplete={onResourceActionComplete} />}
@@ -245,6 +270,8 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const tools = (orientation: "horizontal" | "vertical") => {
     const vertical = orientation === "vertical"
     return <Toolbar aria-label="Resource map tools" orientation={orientation} className={vertical ? "" : "max-w-full flex-wrap justify-center gap-2"}>
+      <Toolbar.Button label={view === "tree" ? "Show as list" : "Show as tree"} onClick={() => setView(view === "tree" ? "list" : "tree")} render={<Button type="button" variant="ghost" size="icon-sm" />}><HugeiconsIcon icon={view === "tree" ? Menu01Icon : HierarchySquare01Icon} strokeWidth={1.8} aria-hidden="true" /></Toolbar.Button>
+      <Toolbar.Separator />
       <Popover>
         <PopoverTrigger render={<Button type="button" variant={query ? "secondary" : "ghost"} size="icon-sm" aria-label="Search resources" title="Search resources" />}><HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} aria-hidden="true" /></PopoverTrigger>
         <PopoverContent side={vertical ? "left" : "bottom"} align="start" className="w-64"><Input aria-label="Search resources" placeholder="Find a resource…" autoFocus value={query} onChange={(event) => { setQuery(event.target.value); setMode("all"); setFocus(false) }} /></PopoverContent>
@@ -260,7 +287,7 @@ export function ResourceMap({ application, plan, inventory, operations, topology
       {attention.length > 0 && <Button type="button" variant={showAttention ? "secondary" : "ghost"} size="icon-sm" aria-label={`Needs attention (${attention.length})`} title={`Needs attention (${attention.length})`} aria-pressed={showAttention} className="relative text-destructive hover:text-destructive" onClick={() => { setShowAttention(!showAttention); setSelectedId(null); setFocus(false) }}><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.8} aria-hidden="true" /><span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid min-w-3.5 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-3.5 text-white">{attention.length}</span></Button>}
       <Toolbar.Separator />
       <Toolbar.Button label="Refresh cluster" onClick={onRefresh} disabled={refreshing} render={<Button type="button" variant="ghost" size="icon-sm" loading={refreshing} />}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /></Toolbar.Button>
-      <Toolbar.Button label={focus ? "Show all resources" : "Focus selection"} aria-pressed={focus} disabled={!selected} onClick={() => setFocus(!focus)} render={<Button type="button" variant={focus ? "secondary" : "ghost"} size="icon-sm" />}><HugeiconsIcon icon={FocusPointIcon} strokeWidth={1.8} aria-hidden="true" /></Toolbar.Button>
+      <Toolbar.Button label={focus ? "Show all resources" : "Focus selection"} aria-pressed={focus} disabled={!selected || view === "list"} onClick={() => setFocus(!focus)} render={<Button type="button" variant={focus ? "secondary" : "ghost"} size="icon-sm" />}><HugeiconsIcon icon={FocusPointIcon} strokeWidth={1.8} aria-hidden="true" /></Toolbar.Button>
       <Toolbar.Button label={fullscreen ? "Exit fullscreen" : "Fullscreen"} onClick={() => void toggleFullscreen()} render={<Button type="button" variant="ghost" size="icon-sm" />}><HugeiconsIcon icon={FullScreenIcon} strokeWidth={1.8} aria-hidden="true" /></Toolbar.Button>
       <Toolbar.Separator />
       <Popover>
@@ -287,7 +314,27 @@ export function ResourceMap({ application, plan, inventory, operations, topology
     {notices.length === 1 && <Alert tone={warnings.length > 0 ? "warning" : "info"} role="status" variant="plain"><Alert.Icon /><Alert.Title>{notices[0]}</Alert.Title></Alert>}
     {notices.length > 1 && <Alert tone={warnings.length > 0 ? "warning" : "info"} role="status" variant="plain"><Alert.Icon /><Alert.Title>Some of this map is not live yet</Alert.Title><Alert.Details label={`${notices.length} notes`} defaultOpen>{notices.map((notice) => <Alert.Item key={notice}>{notice}</Alert.Item>)}</Alert.Details></Alert>}
           </div>
-          <TopologyFlow graph={graph} selectedId={selectedId} onSelect={setSelectedId} query={query} mode={mode} focus={focus} related={related} stateFor={stateFor} syncLabels={labels} healthFor={healthFor} toneFor={toneFor} iconFor={iconFor} isChanged={isChanged} isConflict={isConflict} />
+          {view === "list" ? <div className="min-h-0 flex-1 overflow-auto rounded-2xl bg-card">
+            <Table aria-label="Application resources" density="compact">
+              <Table.Header><Table.Row><Table.Head>Resource</Table.Head><Table.Head>Namespace</Table.Head><Table.Head>Sync</Table.Head><Table.Head>Health</Table.Head><Table.Head>Last result</Table.Head></Table.Row></Table.Header>
+              <Table.Body>{listed.map((node) => {
+                const result = resultFor(node)
+                return <Table.Row key={node.id} aria-selected={node.id === selectedId} onClick={() => setSelectedId(node.id)} className="cursor-pointer">
+                  <Table.Cell className="min-w-56 whitespace-normal">
+                    <button type="button" className="flex min-w-0 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => { event.stopPropagation(); setSelectedId(node.id) }}>
+                      <HugeiconsIcon icon={iconFor(node.identity.kind)} strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0"><span className="block text-xs text-muted-foreground">{node.identity.kind}</span><span className="block break-all text-sm font-medium">{node.identity.name}</span></span>
+                    </button>
+                  </Table.Cell>
+                  <Table.Cell className="text-xs text-muted-foreground">{node.identity.namespace || "Cluster"}</Table.Cell>
+                  <Table.Cell>{isConflict(node) ? <StatusBadge status="Conflict" tone="warning" /> : <StatusBadge status={labels[stateFor(node)]} />}</Table.Cell>
+                  <Table.Cell className="max-w-64 whitespace-normal"><span className="flex items-start gap-2"><i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${runtimeDot(node)}`} /><span className={`text-xs break-words ${toneFor(node)}`}>{healthFor(node)}</span></span></Table.Cell>
+                  <Table.Cell className="text-xs text-muted-foreground">{result ? <span className={result.status === "failed" ? "text-destructive" : undefined}>{result.status}{result.attemptCount > 1 ? ` · ${result.attemptCount} attempts` : ""}</span> : "–"}</Table.Cell>
+                </Table.Row>
+              })}</Table.Body>
+            </Table>
+            {listed.length === 0 && <p className="p-4 text-sm text-muted-foreground">No resources match the current search or filter.</p>}
+          </div> : <TopologyFlow graph={graph} selectedId={selectedId} onSelect={setSelectedId} query={query} mode={mode} focus={focus} related={related} stateFor={stateFor} syncLabels={labels} healthFor={healthFor} toneFor={toneFor} iconFor={iconFor} isChanged={isChanged} isConflict={isConflict} />}
         </div>
       </Workbench.Canvas>
       <Workbench.Inspector title="Resource details" className="!justify-end">

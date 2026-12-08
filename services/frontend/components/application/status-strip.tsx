@@ -6,7 +6,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { Card } from "@/components/panelui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { StatusBadge } from "@/components/ui-kit"
+import { StatusBadge, statusTone } from "@/components/ui-kit"
 import { api } from "@/lib/api"
 import { clusterHealth } from "@/lib/connection-health"
 import { ago, runDuration } from "@/lib/relative-time"
@@ -111,7 +111,8 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const failing = application.healthCondition?.resources?.find((item) => item.status !== "Healthy")
   const healthValue = topologyPending ? "Observing…" : runtime.total === 0 ? "No workload checks" : `${runtime.healthy}/${runtime.total} workloads ready`
   const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${conciseKubernetesMessage(failing.message)}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
-  // One signal per record: when the runtime is the worse state, the sync badge stays neutral.
+  // One signal per record: a green "Synced" beside a worse runtime stays neutral. A sync
+  // problem such as Out of Sync keeps its own colour; it is a different record.
   const runtimeWorse = status.runtime.reliable && status.runtime.observed && !["Healthy", "Unknown"].includes(status.runtime.status)
 
   const synced = application.lastSyncedRevision
@@ -145,7 +146,7 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     <StatusCard label={healthLabel} loading={topologyPending && !application.healthCondition} render={<button type="button" onClick={onOpenHealth} aria-label={`App health: ${healthStatus}. Open health details`} />}
       badge={<StatusBadge status={healthStatus} />} value={healthValue} detail={healthDetail} />
     <StatusCard label="Sync status" render={<button type="button" onClick={() => onSelectTab("changes")} aria-label={`Sync status: ${status.sync.replaceAll("_", " ")}. Open changes`} />}
-      badge={<StatusBadge status={status.sync} tone={runtimeWorse ? "neutral" : undefined} />}
+      badge={<StatusBadge status={status.sync} tone={runtimeWorse && statusTone(status.sync) === "success" ? "neutral" : undefined} />}
       value={<>{tracking}{synced ? <> → <span className="font-mono" title={synced}>{synced.slice(0, 7)}</span></> : ""}</>}
       detail={syncDetail} />
     <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab("activity")} aria-label="Last sync. Open history" />}

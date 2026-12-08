@@ -363,7 +363,7 @@ The user rejected screens where blocks were not clearly bounded. These apply fro
 | Found | Now |
 | --- | --- |
 | Runtime "Degraded" only as a small header badge while plan, KPIs and chart all read healthy | A "Runtime degraded" row in Needs attention (`runtimeProblem`), and a Runtime health Kpi whose bar takes the worst workload signal (`summarizeRuntime`). Observation coverage ("4 of 4 observed") is drawn neutral, never green. |
-| Green "Synced" beside red "Runtime Degraded" | Sync badge turns neutral when the runtime is worse. One coloured signal. |
+| Green "Synced" beside red "Runtime Degraded" | A green Sync badge turns neutral when the runtime is worse. A sync problem (Out of Sync) and a cancelled or failed last sync keep their colour. |
 | Sync policy as a large KPI | Settings are not metrics: sync policy is a row in the Source card. |
 | "Refresh plan" filled even when nothing is outdated, and again in the plan card | The header action is filled only when the plan is missing, stale or expired; the plan card only leads to the plan. |
 | Profile update Alert with its own border inside the Source Card | Alerts inside a surface use `variant="inline"` with actions in `Alert.Actions`. |

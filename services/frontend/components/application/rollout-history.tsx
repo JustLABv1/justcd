@@ -118,8 +118,11 @@ export function RolloutHistory({ application, operations, plans, members, canDep
           <Table.Header><Table.Row>
             <Table.Head>Revision</Table.Head><Table.Head>Result</Table.Head><Table.Head>Changes</Table.Head><Table.Head>Started by</Table.Head><Table.Head>Deployed</Table.Head><Table.Head>Duration</Table.Head><Table.Head><span className="sr-only">Actions</span></Table.Head>
           </Table.Row></Table.Header>
-          <Table.Body>{history.items.map((item) => {
+          <Table.Body>{history.items.map((item, index) => {
             const { current, rollbackTarget, restore, canRetry, label } = controls(item)
+            // The same revision applied again: the cluster had drifted from Git and was corrected.
+            const previous = history.items[index + 1]
+            const reapplied = item.type === "sync" && previous?.status === "succeeded" && Boolean(item.revision) && previous.revision === item.revision
             const more: ActionItem[] = [
               { label: "Show deployed resources", onSelect: () => setInspected(item) },
               ...(item.planId && plans.some((plan) => plan.id === item.planId) ? [{ label: "View plan", onSelect: () => onViewPlan(item.planId!) }] : []),
@@ -130,6 +133,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="link" size="sm" className="h-auto p-0 font-mono text-sm font-medium" title={`${item.revision ?? ""} · show what this run deployed`} aria-label={`Show what the ${label} deployed`} onClick={() => setInspected(item)}>{item.revision ? item.revision.slice(0, 7) : "–"}</Button>
                   {current && <Badge variant="info" size="sm">Current</Badge>}
+                  {reapplied && <Badge variant="outline" size="sm" title="Same revision as the deployment before it: the cluster had drifted from Git and was corrected">Drift corrected</Badge>}
                   {item.type === "rollback" && <Badge variant="secondary" size="sm">Rollback{item.rollbackRevision ? ` to ${item.rollbackRevision.slice(0, 7)}` : ""}</Badge>}
                 </div>
                 {item.status !== "succeeded" && item.message && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.message}{item.failedResources > 0 ? ` · ${item.failedResources} resource${item.failedResources === 1 ? "" : "s"} failed` : ""}</p>}

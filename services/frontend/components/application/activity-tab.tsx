@@ -88,9 +88,12 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
   const [operationSearch, setOperationSearch] = useState("")
   const [operationStatus, setOperationStatus] = useState("")
   const [operationType, setOperationType] = useState("")
+  // Finished deployments are in the rollout history above; the raw log opens on demand.
+  const [open, setOpen] = useState(false)
   const pageSize = 10
   const historyKey = JSON.stringify([application.id, page, operationSearch.trim(), operationStatus, operationType])
   useEffect(() => {
+    if (!open) return
     const controller = new AbortController()
     const query = new URLSearchParams({ limit: String(pageSize), offset: String(page * pageSize) })
     if (operationSearch.trim()) query.set("q", operationSearch.trim())
@@ -102,7 +105,7 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
         .catch((cause) => { if (!controller.signal.aborted) setHistoryError(cause) })
     }, operationSearch.trim() ? 250 : 0)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [application.id, page, operationSearch, operationStatus, operationType, historyKey, operations, retry])
+  }, [open, application.id, page, operationSearch, operationStatus, operationType, historyKey, operations, retry])
   const historyLoading = operationsLoading || history?.key !== historyKey
   // A server that does not report a total still pages: assume one more page while there is more.
   const historyTotal = history ? history.total ?? page * pageSize + history.items.length + (history.hasMore ? 1 : 0) : 0
@@ -112,7 +115,9 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
   const showRevision = Boolean(history?.items.some((operation) => operationContext(operation, plans, members).revision))
 
   return <div className="min-w-0 space-y-5">
-    <Section surface title="Operations log" description="Every sync, rollback and resource action, including queued and running ones, newest first">
+    <Section surface title="Operations log" description="The raw log: every sync, rollback and resource action, including queued, running and cancelled runs, with debug details."
+      action={<Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Hide log" : "Show log"}</Button>}>
+      {open && <>
       {(historyTotal > 0 || operationFiltersActive) && <div className="space-y-3">
         <Input aria-label="Search operations" placeholder="Search messages or IDs…" maxLength={256} value={operationSearch} onChange={(event) => { setOperationSearch(event.target.value); setPage(0); setHistoryError(null) }} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -153,6 +158,7 @@ export function ActivityTab({ application, operations, operationsLoading, plans,
           <Pagination.Status page={page + 1} pageSize={pageSize} total={historyTotal} />
         </Pagination>
       )}
+      </>}
     </Section>
   </div>
 }

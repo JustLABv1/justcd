@@ -80,7 +80,7 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const healthStatus = application.healthCondition?.status ?? "Unknown"
   const failing = application.healthCondition?.resources?.find((item) => item.status !== "Healthy")
   const healthValue = topologyPending ? "Observing…" : runtime.total === 0 ? "No workload checks" : `${runtime.healthy}/${runtime.total} workloads ready`
-  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${failing.message}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
+  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${failing.message.replace(/^[a-z]+ "[^"]+" is forbidden: /, "forbidden, ")}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
   // One signal per record: when the runtime is the worse state, the sync badge stays neutral.
   const runtimeWorse = status.runtime.reliable && status.runtime.observed && !["Healthy", "Unknown"].includes(status.runtime.status)
 

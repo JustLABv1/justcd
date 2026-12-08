@@ -107,9 +107,14 @@ export function TopologyFlow(props: Props) {
     const bad = isBad(node)
     const sync = stateFor(node)
     const flow = workload ? rollout(node, older) : null
-    const chip: Chip = isConflict(node) ? { label: "Owned elsewhere", color: "warning" } : pod && state ? { label: podLabel(node), color: podChip[state] } : flow?.rolling ? { label: "Rolling out", color: "warning" } : signalChip[runtimeSignal(node)]
-    const detail = pod ? [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ") : flow?.text || healthFor(node)
-    const extra = !pod && flow?.text ? healthFor(node) : ""
+    const signal = runtimeSignal(node)
+    // A resource in the cluster without a health check (NetworkPolicy, ConfigMap) is present, not unobserved.
+    const chip: Chip = isConflict(node) ? { label: "Owned elsewhere", color: "warning" } : pod && state ? { label: podLabel(node), color: podChip[state] } : flow?.rolling ? { label: "Rolling out", color: "warning" } : signal === "unknown" && node.uid ? { label: "In cluster", color: "muted" } : signalChip[signal]
+    // A failing workload leads with why it fails; replica counts follow.
+    const failing = !pod && Boolean(flow?.text) && (bad || signal === "degraded")
+    // Kubernetes names the generated pod first ("pods \"x-5f8…\" is forbidden: …"); the cause is what fits.
+    const detail = pod ? [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ") : failing ? healthFor(node).replace(/^[a-z]+ "[^"]+" is forbidden: /, "Forbidden: ") : flow?.text || healthFor(node)
+    const extra = !pod && flow?.text ? (failing ? flow.text : healthFor(node)) : ""
     const edge = bad || state === "failing" ? "border-destructive/50" : ""
     return <Flow.Node key={node.id} id={node.id} position={{ x, y }} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} className={`overflow-hidden ${edge}`} style={{ width: NODE_W, height: NODE_H }}>
       <Flow.NodeHeader className="py-2">
@@ -118,7 +123,7 @@ export function TopologyFlow(props: Props) {
       </Flow.NodeHeader>
       <Flow.NodeContent className="px-4 py-2.5">
         <Flow.NodeTitle className="truncate" title={node.identity.name}>{node.identity.name}</Flow.NodeTitle>
-        <Flow.NodeDescription className={`line-clamp-2 ${bad && !flow?.text ? "text-destructive" : ""}`}>{detail}{extra && <span className={bad ? "block truncate text-destructive" : "block truncate"}>{extra}</span>}</Flow.NodeDescription>
+        <Flow.NodeDescription className={failing ? "" : `line-clamp-2 ${bad && !flow?.text ? "text-destructive" : ""}`}>{failing ? <span className="line-clamp-2 text-destructive" title={`${detail} · ${extra}`}>{detail}</span> : <>{detail}{extra && <span className={bad ? "block truncate text-destructive" : "block truncate"}>{extra}</span>}</>}</Flow.NodeDescription>
       </Flow.NodeContent>
     </Flow.Node>
   }

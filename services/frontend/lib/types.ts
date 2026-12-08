@@ -630,6 +630,8 @@ export type Operation = {
   applicationId: string
   planId?: string
   actorId?: string
+  /** The actor's name, also for people outside the workspace. */
+  actorName?: string
   type?: "sync" | "rollback" | "resource_action"
   rollbackCheckpointId?: string
   status: string

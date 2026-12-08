@@ -3483,29 +3483,31 @@ func (s *Store) DeleteManagedResource(ctx context.Context, applicationID string,
 }
 
 type Operation struct {
-	ScheduleDeferred        bool              `json:"scheduleDeferred,omitempty"`
-	WaitingReasons          []string          `json:"waitingReasons,omitempty"`
-	NextAllowedAt           *time.Time        `json:"nextAllowedAt,omitempty"`
-	ScheduleOverrideReason  string            `json:"scheduleOverrideReason,omitempty"`
-	ScheduleOverrideActorID string            `json:"scheduleOverrideActorId,omitempty"`
-	ID                      string            `json:"id"`
-	ApplicationID           string            `json:"applicationId"`
-	PlanID                  *string           `json:"planId,omitempty"`
-	ActorID                 *string           `json:"actorId,omitempty"`
-	ApprovalID              string            `json:"-"`
-	ApprovalIDs             []string          `json:"-"`
-	Status                  string            `json:"status"`
-	Type                    string            `json:"type"`
-	RollbackCheckpointID    string            `json:"rollbackCheckpointId,omitempty"`
-	Message                 string            `json:"message"`
-	Progress                OperationProgress `json:"progress"`
-	AttemptCount            int               `json:"attemptCount"`
-	ErrorCode               string            `json:"errorCode,omitempty"`
-	NextRetryAt             *time.Time        `json:"nextRetryAt,omitempty"`
-	TerminalReason          string            `json:"terminalReason,omitempty"`
-	StartedAt               time.Time         `json:"startedAt"`
-	FinishedAt              *time.Time        `json:"finishedAt,omitempty"`
-	TraceParent             string            `json:"-"`
+	ScheduleDeferred        bool       `json:"scheduleDeferred,omitempty"`
+	WaitingReasons          []string   `json:"waitingReasons,omitempty"`
+	NextAllowedAt           *time.Time `json:"nextAllowedAt,omitempty"`
+	ScheduleOverrideReason  string     `json:"scheduleOverrideReason,omitempty"`
+	ScheduleOverrideActorID string     `json:"scheduleOverrideActorId,omitempty"`
+	ID                      string     `json:"id"`
+	ApplicationID           string     `json:"applicationId"`
+	PlanID                  *string    `json:"planId,omitempty"`
+	ActorID                 *string    `json:"actorId,omitempty"`
+	// ActorName is the actor's display name or email, also for people outside the workspace (listings only).
+	ActorName            string            `json:"actorName,omitempty"`
+	ApprovalID           string            `json:"-"`
+	ApprovalIDs          []string          `json:"-"`
+	Status               string            `json:"status"`
+	Type                 string            `json:"type"`
+	RollbackCheckpointID string            `json:"rollbackCheckpointId,omitempty"`
+	Message              string            `json:"message"`
+	Progress             OperationProgress `json:"progress"`
+	AttemptCount         int               `json:"attemptCount"`
+	ErrorCode            string            `json:"errorCode,omitempty"`
+	NextRetryAt          *time.Time        `json:"nextRetryAt,omitempty"`
+	TerminalReason       string            `json:"terminalReason,omitempty"`
+	StartedAt            time.Time         `json:"startedAt"`
+	FinishedAt           *time.Time        `json:"finishedAt,omitempty"`
+	TraceParent          string            `json:"-"`
 }
 
 type OperationProgress struct {
@@ -3978,7 +3980,8 @@ func (s *Store) CountOperationsFiltered(ctx context.Context, applicationID, stat
 
 // ListOperationsFilteredPage filters the complete history before applying the page.
 func (s *Store) ListOperationsFilteredPage(ctx context.Context, applicationID string, limit, offset int, status, operationType, query string) ([]Operation, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,application_id,plan_id,actor_id,operation_type,COALESCE(rollback_checkpoint_id,''),status,message,progress,attempt_count,error_code,next_retry_at,terminal_reason,started_at,finished_at,COALESCE(traceparent,''),waiting_reasons,next_allowed_at,schedule_override_reason,COALESCE(schedule_override_actor_id,''),schedule_deferred FROM operations WHERE application_id=$1
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,application_id,plan_id,actor_id,operation_type,COALESCE(rollback_checkpoint_id,''),status,message,progress,attempt_count,error_code,next_retry_at,terminal_reason,started_at,finished_at,COALESCE(traceparent,''),waiting_reasons,next_allowed_at,schedule_override_reason,COALESCE(schedule_override_actor_id,''),schedule_deferred,
+ COALESCE((SELECT COALESCE(NULLIF(u.display_name,''),u.email) FROM users u WHERE u.id=operations.actor_id),'') FROM operations WHERE application_id=$1
  AND ($4='' OR status=$4) AND ($5='' OR operation_type=$5)
  AND ($6='' OR strpos(lower(concat_ws(' ',id,plan_id,actor_id,message,error_code,terminal_reason)),lower($6))>0)
  ORDER BY started_at DESC, id DESC LIMIT $2 OFFSET $3`, applicationID, limit, offset, status, operationType, query)
@@ -3990,7 +3993,7 @@ func (s *Store) ListOperationsFilteredPage(ctx context.Context, applicationID st
 	for rows.Next() {
 		var item Operation
 		var rawProgress, rawWaiting []byte
-		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.PlanID, &item.ActorID, &item.Type, &item.RollbackCheckpointID, &item.Status, &item.Message, &rawProgress, &item.AttemptCount, &item.ErrorCode, &item.NextRetryAt, &item.TerminalReason, &item.StartedAt, &item.FinishedAt, &item.TraceParent, &rawWaiting, &item.NextAllowedAt, &item.ScheduleOverrideReason, &item.ScheduleOverrideActorID, &item.ScheduleDeferred); err != nil {
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.PlanID, &item.ActorID, &item.Type, &item.RollbackCheckpointID, &item.Status, &item.Message, &rawProgress, &item.AttemptCount, &item.ErrorCode, &item.NextRetryAt, &item.TerminalReason, &item.StartedAt, &item.FinishedAt, &item.TraceParent, &rawWaiting, &item.NextAllowedAt, &item.ScheduleOverrideReason, &item.ScheduleOverrideActorID, &item.ScheduleDeferred, &item.ActorName); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(rawWaiting, &item.WaitingReasons); err != nil {

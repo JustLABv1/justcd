@@ -13,7 +13,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger, Disclosure } from 
 import { Badge } from "@/components/panelui/badge"
 import { Input } from "@/components/panelui/input"
 import { FormField } from "@/components/ui-kit"
-import { resourceLabel } from "@/components/application/helpers"
 import type { Application, Operation } from "@/lib/types"
 
 type Issue = Application["statusIssues"][number]
@@ -44,32 +43,14 @@ function IssueGroup({ application, issues, canApprove, onConfigureExclusion, aiA
   </>
 }
 
-function RuntimeRow({ application, onViewResources, onOpenHealth }: { application: Application; onViewResources: () => void; onOpenHealth: () => void }) {
-  const condition = application.healthCondition
-  const resources = (condition?.resources ?? []).filter((item) => item.status !== "Healthy")
-  return <AttentionRow alert tone="destructive" icon={Alert02Icon} title={`Runtime ${(condition?.status ?? "degraded").toLowerCase()}`} actions={<>
-    <Button size="sm" variant="outline" onClick={onViewResources}>View resources</Button>
-    <Button size="sm" variant="ghost" onClick={onOpenHealth}>Health details</Button>
-  </>}>
-    {condition?.message && <p className="mt-0.5 text-sm text-muted-foreground">{condition.message}</p>}
-    {resources.length > 0 && <ul className="mt-1.5 space-y-1 text-sm">
-      {resources.slice(0, 3).map((item, index) => <li key={`${resourceLabel(item.identity)}-${index}`} className="break-words"><span className="font-medium">{resourceLabel(item.identity)}</span><span className="text-muted-foreground"> · {item.reason}{item.readiness ? ` · ${item.readiness}` : ""}</span></li>)}
-      {resources.length > 3 && <li className="text-muted-foreground">and {resources.length - 3} more</li>}
-    </ul>}
-  </AttentionRow>
-}
-
 /**
  * Single priority-ordered region for everything that needs the user's attention above the tabs:
  * check failures, load errors, ownership conflicts, namespace mismatch, deletion in progress and paused auto-sync.
  * Each row is a short summary with at most one primary action.
  */
-export function AttentionBar({ compact, runtimeProblem = false, onViewResources, onOpenHealth, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity, onReviewOwners }: {
+export function AttentionBar({ compact, operation, application, canApprove, busy, hasPendingOperation, pendingAction, plansError, retryingPlans, onRetryPlans, conflictCount, onReviewConflicts, namespaceMismatch, kustomizeNamespace, onReviewNamespaceSetting, onCancelDecommission, onConfigureExclusion, aiAction, resumeRevision, onResumeRevisionChange, onKeepPin, onResume, latestOperation, canDeploy, onRetryReconciliation, onViewActivity, onReviewOwners }: {
   /** The live runtime is degraded or missing. The header badge alone is too easy to miss. */
   compact?: boolean
-  runtimeProblem?: boolean
-  onViewResources: () => void
-  onOpenHealth: () => void
   /** A failed sync, drawn as rows of this same frame. */
   operation?: ReactNode
   application: Application
@@ -106,14 +87,13 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
   const stalled = Boolean(application.retryTerminalReason || application.retryNextAt)
   const failedSync = latestOperation?.status === "failed" ? latestOperation : undefined
   const ownerProposal = Boolean(application.ownerProposalPending && onReviewOwners)
-  if (!runtimeProblem && !operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync && !ownerProposal) return null
+  if (!operation && !issues.length && plansError == null && !conflictCount && !mismatch && !application.decommissioning && !paused && !stalled && !failedSync && !ownerProposal) return null
   const resumeBlocked = busy || hasPendingOperation
-  const worst = runtimeProblem || operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 || ownerProposal ? "text-warning" : "text-info"
+  const worst = operation || issues.length > 0 || stalled || failedSync || plansError != null || application.decommissioning ? "text-destructive" : mismatch || conflictCount > 0 || ownerProposal ? "text-warning" : "text-info"
   const tone = worst === "text-destructive" ? "destructive" : worst === "text-warning" ? "warning" : "info"
   // One short name per problem, for the collapsed header on the other tabs.
   const labels = [
     ...issues.map((issue) => issue.summary),
-    ...(runtimeProblem ? ["Runtime degraded"] : []),
     ...(stalled || failedSync ? [application.retryTerminalReason ? "Auto-sync stopped" : "Last sync failed"] : []),
     ...(operation && !failedSync ? ["Sync failed"] : []),
     ...(plansError != null ? ["Plans could not be loaded"] : []),
@@ -132,7 +112,6 @@ export function AttentionBar({ compact, runtimeProblem = false, onViewResources,
   const rows = <Frame.Panel>
       {issues.length === 1 && <StatusIssueRow application={application} issue={issues[0]} canApprove={canApprove} onConfigureExclusion={onConfigureExclusion} extraActions={aiAction} />}
       {issues.length > 1 && <IssueGroup application={application} issues={issues} canApprove={canApprove} onConfigureExclusion={onConfigureExclusion} aiAction={aiAction} />}
-      {runtimeProblem && <RuntimeRow application={application} onViewResources={onViewResources} onOpenHealth={onOpenHealth} />}
       {(stalled || failedSync) && <AttentionRow alert tone="destructive" icon={Alert02Icon} title={application.retryTerminalReason ? "Auto-sync stopped" : application.retryNextAt ? "Sync failed, retry scheduled" : "Last sync failed"} actions={<>
         {canDeploy && !application.decommissioning && <Button size="sm" variant="outline"  loading={pendingAction === "retry-reconciliation"} disabled={resumeBlocked} onClick={onRetryReconciliation}>Retry now</Button>}
         {onViewActivity && <Button size="sm" variant="ghost" onClick={onViewActivity}>View activity</Button>}

@@ -55,7 +55,6 @@ export function operationContext(operation: Operation, plans: PlanRecord[], memb
   const member = operation.actorId ? members.find((item) => item.id === operation.actorId) : undefined
   const source = plan?.trigger ? `${plan.trigger.provider} push`
     : member ? member.displayName || member.email
-    : operation.actorId ? "Workspace member"
-    : "Auto-sync"
+    : operation.actorName || (operation.actorId ? "Workspace member" : "Auto-sync")
   return { revision: plan?.plan.revision, source, duration: runDuration(operation.startedAt, operation.finishedAt) }
 }

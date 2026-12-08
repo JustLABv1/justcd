@@ -40,7 +40,7 @@ reviewed manual syncs are still available while paused.
 The application page opens on its **Resources** view, below a status panel with
 four cards: app health, sync status (tracked revision and deployed commit), the
 last sync with its result, and the destination cluster with its connection state
-and namespaces. **Details** in the header lists source, renderer and sync policy.
+and namespaces. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its
 diff.
@@ -53,6 +53,8 @@ otherwise the plan opens in **Changes** for approval. The same is available as
 
 The **History** tab starts with the rollout history: every finished sync and
 rollback with its revision, change counts, who started it and how long it took.
+A run that applied the same revision again is marked **Drift corrected**; the
+raw operations log, with resource actions and queued runs, opens below it.
 The deployment the cluster runs now is marked **Current**. **Rollback** on an
 earlier successful deployment creates a reviewed rollback plan; failed runs offer
 **Retry** and, under the row menu, a restore of the state before the run.

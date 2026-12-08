@@ -12,11 +12,10 @@ import { useParams, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Tabs, TabsBadge, TabsList, TabsTrigger, TabsContent } from "@/components/panelui/tabs"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDataTransferHorizontalIcon, Edit02Icon, InformationCircleIcon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
+import { ArrowDataTransferHorizontalIcon, Edit02Icon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
 import { ActionMenu } from "@/components/action-menu"
 import { ConvertToProfileDialog } from "@/components/applications/convert-to-profile"
 import { HistoryTab } from "@/components/application/history-tab"
-import { AppDetailsSheet } from "@/components/application/app-details-sheet"
 import { ApplicationStatusStrip } from "@/components/application/status-strip"
 import { useClusterStatuses } from "@/hooks/use-cluster-statuses"
 import { AttentionBar } from "@/components/application/attention-bar"
@@ -101,7 +100,6 @@ export default function ApplicationDetailPage() {
   useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
   const [settingsSection, setSettingsSection] = useState("")
   const [healthOpen, setHealthOpen] = useState(false)
-  const [detailsOpen, setDetailsOpen] = useState(false)
   const [syncingResource, setSyncingResource] = useState("")
   const [headerCollapsed, setHeaderCollapsed] = useState(false)
   const wideHeader = useMediaQuery("(min-width: 640px)")
@@ -831,7 +829,6 @@ export default function ApplicationDetailPage() {
           <TooltipContent>Choose a namespace override before refreshing the plan</TooltipContent>
         </Tooltip>
         : <Button variant={refreshVariant} loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>}
-      <Button variant="outline" onClick={() => setDetailsOpen(true)}><HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">App details</span></Button>
       {(canApprove || canUploadSource) && <ActionMenu label="More actions" items={[
         ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
         ...(canApprove && manualPublication && !application.decommissioning ? [
@@ -856,15 +853,14 @@ export default function ApplicationDetailPage() {
       <PageHeading title={application?.name ?? "Application not found"} description="" badge={application && <div className="flex flex-wrap items-center gap-3"><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} metadata={application && <RuntimeHealthStrip badges={false} application={application} status={appStatus!} healthHistory={healthHistory} reconnecting={Boolean(topologyError)} open={healthOpen} onOpenChange={setHealthOpen} />} actions={!wideHeader ? headerActions : undefined} />
     </ScrollHeader.Large>
     {error != null && <ErrorNotice error={error} />}
-    {/* On Resources the map and the App health card already show a degraded runtime; the digest keeps the other problems. */}
-    {application && <AttentionBar compact={activeTab !== "topology"} runtimeProblem={runtimeIssue && activeTab !== "topology"} onViewResources={() => selectTab("topology")} onOpenHealth={() => setHealthOpen(true)} operation={!loading && visibleOperation?.status === "failed" && !(activeTab === "changes" && visibleOperation.planId === activePlan?.id) ? operationBar(true) : undefined} application={application} latestOperation={latestOperation} canDeploy={canDeploy} onRetryReconciliation={() => void retryReconciliation()} onViewActivity={activeTab === "activity" ? undefined : () => selectTab("activity")} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} plansError={plansError} retryingPlans={retryingPlans} onRetryPlans={() => void retryPlans()}
+    {/* Runtime health lives in the App health card; the digest holds what needs an action. */}
+    {application && <AttentionBar compact={activeTab !== "topology"} operation={!loading && visibleOperation?.status === "failed" && !(activeTab === "changes" && visibleOperation.planId === activePlan?.id) ? operationBar(true) : undefined} application={application} latestOperation={latestOperation} canDeploy={canDeploy} onRetryReconciliation={() => void retryReconciliation()} onViewActivity={activeTab === "activity" ? undefined : () => selectTab("activity")} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} plansError={plansError} retryingPlans={retryingPlans} onRetryPlans={() => void retryPlans()}
         conflictCount={ownershipConflict ? ownershipConflicts.length : 0} onReviewConflicts={() => setConflictOpen(true)}
         namespaceMismatch={namespaceMismatch} kustomizeNamespace={kustomization?.namespace} onReviewNamespaceSetting={() => selectTab("settings", "render")}
         onCancelDecommission={() => void cancelDecommission()}
         aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
         resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} onReviewOwners={() => selectTab("settings", "owners")} />}
       {application && appStatus && <div className="mb-5"><ApplicationStatusStrip application={application} status={appStatus} topology={topology} topologyPending={pendingData.topology} operations={operations} operationsPending={pendingData.operations} operationsError={operationsError} members={workspaceMembers} cluster={clusterStatuses[application.clusterId]} onOpenHealth={() => setHealthOpen(true)} onSelectTab={(tab) => selectTab(tab)} /></div>}
-      {application && <AppDetailsSheet application={application} open={detailsOpen} onOpenChange={setDetailsOpen} canUpgradeProfile={canDeploy} onConfigure={() => selectTab("settings")} onOpenHistory={() => selectTab("activity")} />}
       <Tabs value={activeTab} onValueChange={(value) => selectTab(String(value))} className="min-w-0">
         {application && <TabsList aria-label="Application views">
           {[
@@ -893,7 +889,7 @@ export default function ApplicationDetailPage() {
     {!loading && application && <>
 
         {application.labels?.["justcd.io/published"] === "true" && canDeploy && <TabsContent value="publishing" className="outline-none">
-          <PublishingProgress publication={publication} failed={publicationFailed} onReview={() => selectTab("changes")} />
+          <PublishingProgress publication={publication} failed={publicationFailed} deployedRevision={appStatus?.sync === "synced" && appStatus.pendingChanges === 0 ? application.lastSyncedRevision || undefined : undefined} onReview={() => selectTab("changes")} />
         </TabsContent>}
 
         <TabsContent value="topology" className="outline-none">
@@ -943,7 +939,7 @@ export default function ApplicationDetailPage() {
         </TabsContent>
 
         <TabsContent value="settings" keepMounted className="outline-none">
-          <SettingsTab section={settingsSection} onSectionChange={(section) => selectTab("settings", section)} schedule={<SettingsSection title="Deployment schedule" description="When deployments can start, and any freezes that take precedence."><DeploymentSchedulePanel key={application.id} scope="applications" id={application.id} canEdit={canApprove} layout="settings" /></SettingsSection>} application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} rulesLoading={pendingData.rules || pendingData.selectors} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} managedResourceCount={resources.length} deletionApprovalCount={deletionApprovalCount} prefill={ignorePrefill} onSaveRenderSettings={saveRenderSettings} onAddIgnore={addIgnore} onRemoveRule={removeIgnoreRule} onRemoveSelector={removeIgnoreSelector} onDeleteApplication={deleteApplication} onCancelDecommission={() => void cancelDecommission()} onOwnersChanged={() => void loadData()} />
+          <SettingsTab canUpgradeProfile={canDeploy} onOpenHistory={() => selectTab("activity")} section={settingsSection} onSectionChange={(section) => selectTab("settings", section)} schedule={<SettingsSection title="Deployment schedule" description="When deployments can start, and any freezes that take precedence."><DeploymentSchedulePanel key={application.id} scope="applications" id={application.id} canEdit={canApprove} layout="settings" /></SettingsSection>} application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} rulesLoading={pendingData.rules || pendingData.selectors} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} managedResourceCount={resources.length} deletionApprovalCount={deletionApprovalCount} prefill={ignorePrefill} onSaveRenderSettings={saveRenderSettings} onAddIgnore={addIgnore} onRemoveRule={removeIgnoreRule} onRemoveSelector={removeIgnoreSelector} onDeleteApplication={deleteApplication} onCancelDecommission={() => void cancelDecommission()} onOwnersChanged={() => void loadData()} />
         </TabsContent>
     </>}
       </Tabs>

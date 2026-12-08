@@ -13,7 +13,8 @@ import { RowActions } from "@/components/action-menu"
 import { diffId, safeIgnorePath, sameIdentity } from "@/components/application/helpers"
 import { ConfirmDisclosure } from "@/components/confirm-disclosure"
 import { PlanRiskCard } from "@/components/ai-plan-risk"
-import { PlanApprovalPanel } from "@/components/plan-approval-panel"
+import { ApproverAvatar, PlanApprovalPanel } from "@/components/plan-approval-panel"
+import { AvatarGroup } from "@/components/panelui/avatar"
 import { AffectedResources } from "@/components/approval-evidence"
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/panelui/sheet"
 import { ErrorOutput } from "@/components/error-output"
@@ -294,6 +295,10 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const approverText = approverNames.length > 1 ? `${approverNames.slice(0, -1).join(", ")} or ${approverNames.at(-1)}` : approverNames[0] ?? "an eligible member"
   const destructiveApply = Boolean(activePlan?.plan.decommission || activePlan?.plan.changes.some(change => change.recreation))
   const applyLabel = activePlan?.plan.rollback ? "Apply rollback" : activePlan?.plan.decommission ? "Delete resources" : "Sync application"
+  // Who approved, shown as faces in the card rather than only behind the disclosure.
+  const approvedBy = (approvalSummary?.approvals ?? []).filter(approval => approval.eligible)
+  const approverName = (approval: { displayName: string; email: string }) => approval.displayName || approval.email || "Former member"
+  const approvedByText = approvedBy.length > 2 ? `${approvedBy.slice(0, 2).map(approverName).join(", ")} and ${approvedBy.length - 2} more` : approvedBy.map(approverName).join(" and ")
   const operationActive = operation?.status === "queued" || operation?.status === "running"
   const decision = activePlan && planActionable && !operationActive && <Card as="section" size="sm" aria-label="Plan review" className="min-w-0"><Card.Content className="space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -312,6 +317,10 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
               : approvalSummary ? `Needs approval from ${approverText}. You are not eligible under this plan's rule.` : "Checking approvals…")
             : applyBlockedReason}
         </p>
+        {approvedBy.length > 0 && !selectionDirty && <div className="mt-2 flex min-w-0 items-center gap-2">
+          <AvatarGroup size="sm" max={5} label="Approved by">{approvedBy.map(approval => <ApproverAvatar key={approval.id} name={approverName(approval)} approved />)}</AvatarGroup>
+          <span className="min-w-0 truncate text-sm text-muted-foreground" title={approvedBy.map(approval => `${approverName(approval)}${approval.createdAt ? ` · ${new Date(approval.createdAt).toLocaleString()}` : ""}${approval.comment ? ` · “${approval.comment}”` : ""}`).join("\n")}>Approved by {approvedByText}{approvedBy.length === 1 && approvedBy[0].createdAt ? ` · ${formatDistanceToNow(new Date(approvedBy[0].createdAt), { addSuffix: true })}` : ""}{approvedBy.length === 1 && approvedBy[0].comment ? ` · “${approvedBy[0].comment}”` : ""}</span>
+        </div>}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {selectionDirty ? <><Button variant="outline" onClick={onResetSelection} disabled={busy}>Reset selection</Button><Button onClick={onSaveSelection} loading={pendingAction === "selection"} disabled={blocked || !canDeploy}>Save selection</Button></>

@@ -47,9 +47,10 @@ sync with its result. The heading has one highlighted action for the next step:
 when a current plan has changes. Everything else, including checking for changes
 again, is in the **⋯** menu. On the **Changes** tab, **Check for changes** sits
 next to the plan picker instead. Above a plan's diff, its lifecycle runs from
-**Plan ready** through **Approval** and **Apply** to **Complete**. The step that
+**Plan** (with its change count and expiry) through **Approval** and **Sync** to
+**Complete**, each step showing its state. The step that
 comes next is highlighted and holds its action: **Approve** in the Approval step
-(with the faces of those who approved), then **Sync application** in the Apply
+(with the faces of those who approved), then **Sync application** in the Sync
 step. **Approval details** below it says why approval is required, who approved
 and who can approve. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result

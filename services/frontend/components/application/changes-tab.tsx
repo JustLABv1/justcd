@@ -291,13 +291,13 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   // Approval and sync happen in their own stage of the flow: the approvers' faces and the
   // Approve button sit in the Approval node, the Sync button in the Apply node.
   const stageExtras: Partial<Record<string, ReactNode>> = reviewing && activePlan ? {
-    ...(activePlan.plan.requiresApproval ? { approval: <div className="flex min-w-0 items-center gap-2">
+    ...(activePlan.plan.requiresApproval ? { approval: <>
       {approvedBy.length > 0 && <AvatarGroup size="xs" max={4} label="Approved by">{approvedBy.map(approval => <ApproverAvatar key={approval.id} name={approverName(approval)} approved />)}</AvatarGroup>}
-      {waitingForApproval && !selectionDirty && userCanApprove ? approvalAction
-        : waitingForApproval && !approvalPending ? <span className="truncate text-xs text-muted-foreground">{approvalSummary?.currentUserApproved ? "Waiting for others" : `${approverText}`}</span>
-        : null}
-    </div> } : {}),
-    ...(!waitingForApproval && !selectionDirty ? { apply: <Button size="sm" variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
+      {waitingForApproval && !selectionDirty && userCanApprove ? <span className="ml-auto">{approvalAction}</span>
+        : waitingForApproval && !approvalPending ? <span className="truncate text-xs text-muted-foreground">{approvalSummary?.currentUserApproved ? "Waiting for others" : `By ${approverText}`}</span>
+        : approvedBy.length > 0 ? <span className="truncate text-xs text-muted-foreground">{approvedByText}</span> : null}
+    </> } : {}),
+    ...(!waitingForApproval && !selectionDirty ? { apply: <Button size="sm" className="w-full" variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
   } : {}
 
   const lifecycle = !plansLoading && plansError == null && (shownTask || activePlan) && <Card as="section" size="sm" aria-label={shownTask ? "Plan generation" : "Plan lifecycle"} className="mb-5 min-w-0"><Card.Content className="space-y-3">
@@ -307,6 +307,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
         pressable={shownTask ? (shownTask.status === "failed" ? ["generating", "queued"] : []) : operation && operationDetails ? ["apply", "complete"] : []}
         onStagePress={() => { if (shownTask) setTaskOpen(true); else setSyncOpen(true) }}
         extras={stageExtras}
+        detailed={!shownTask}
         active={reviewing ? (selectionDirty ? undefined : waitingForApproval ? "approval" : "apply") : undefined}
       />
       {reviewing && activePlan && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-3">

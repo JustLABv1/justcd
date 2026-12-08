@@ -37,6 +37,8 @@ export type RunStage = {
   time?: string
   /** A deadline instead of a step: drawn as a live countdown that runs out. */
   expiresAt?: string
+  /** A deadline the stage carries beside its own state, such as the plan's expiry. */
+  deadline?: string
   /** Replaces the status text under the title. */
   caption?: string
   /** A call to action shown in place of the caption, in the accent colour. */
@@ -282,11 +284,19 @@ export function planLifecycleProgress({
                 : dead
                   ? "skipped"
                   : "pending"
+  const changes = plan.plan.changes.length
   const stages: RunStage[] = [
-    { id: "ready", title: "Plan ready", status: "complete", time: plan.createdAt, details: [] },
+    {
+      id: "ready",
+      title: "Plan",
+      status: "complete",
+      time: plan.createdAt,
+      caption: `${changes} change${changes === 1 ? "" : "s"} · ${new Date(plan.createdAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`,
+      // The expiry belongs to the plan, not to a step of its own.
+      deadline: !applied && plan.status === "current" ? plan.expiresAt : undefined,
+      details: [],
+    },
   ]
-  if (!applied && plan.status === "current")
-    stages.push({ id: "expires", title: "Plan expires", status: "complete", expiresAt: plan.expiresAt, details: [] })
   if (plan.plan.requiresApproval)
     stages.push({
       id: "approval",
@@ -299,7 +309,7 @@ export function planLifecycleProgress({
   stages.push(
     {
       id: "apply",
-      title: "Apply",
+      title: plan.plan.decommission ? "Delete" : "Sync",
       status: opStatus,
       time: operation?.startedAt,
       caption:
@@ -309,12 +319,14 @@ export function planLifecycleProgress({
             ? operation?.scheduleDeferred && !operation.scheduleOverrideReason ? "Waiting for schedule" : "Waiting to start"
             : opStatus === "failed"
               ? operation?.progress?.cancelRequested ? "Stopped" : "Failed"
+              : opStatus === "pending" ? "Applies the changes to the cluster"
               : undefined,
       details: [],
     },
     {
       id: "complete",
       title: "Complete",
+      caption: opStatus === "complete" ? undefined : opStatus === "pending" ? "After the sync finishes" : undefined,
       status: opStatus === "complete" ? "complete" : opStatus === "failed" || opStatus === "cancelled" ? "skipped" : opStatus === "skipped" ? "skipped" : "pending",
       time: operation?.status === "succeeded" ? operation.finishedAt : undefined,
       details: [],

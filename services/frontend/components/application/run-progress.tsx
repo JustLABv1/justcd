@@ -20,9 +20,19 @@ const statusLabels: Record<StageStatus, string> = {
 
 const baseWidth = 184
 const baseHeight = 56
-/** Nodes that hold actions (approvers, an Approve or Sync button) get room for a second row. */
-const actionWidth = 212
-const actionHeight = 96
+/** Detailed nodes: a header with the stage's state, a body with what happened and what to do. */
+const detailedWidth = 236
+const detailedHeight = 128
+
+const badgeFor: Record<StageStatus, { label: string; color: "primary" | "info" | "success" | "warning" | "destructive" | "muted" }> = {
+  pending: { label: "Not started", color: "muted" },
+  queued: { label: "Waiting", color: "warning" },
+  running: { label: "Running", color: "primary" },
+  complete: { label: "Done", color: "success" },
+  failed: { label: "Failed", color: "destructive" },
+  cancelled: { label: "Cancelled", color: "destructive" },
+  skipped: { label: "Skipped", color: "muted" },
+}
 const columnGap = 32
 const rowGap = 28
 const pad = 12
@@ -38,7 +48,7 @@ function remaining(expiresAt: string, now: number) {
 }
 
 /** The icon tile on the left of a node. A running stage spins; the others state their outcome. */
-function StageIcon({ status, deadline }: { status: StageStatus; deadline?: "open" | "soon" | "over" }) {
+function StageIcon({ status, deadline, small = false }: { status: StageStatus; deadline?: "open" | "soon" | "over"; small?: boolean }) {
   const tone = deadline
     ? deadline === "over" ? "bg-destructive/15 text-destructive" : deadline === "soon" ? "bg-warning/15 text-warning-foreground dark:text-warning" : "bg-info/15 text-info"
     : status === "complete"
@@ -49,7 +59,7 @@ function StageIcon({ status, deadline }: { status: StageStatus; deadline?: "open
           ? "bg-destructive/15 text-destructive"
           : "bg-muted text-muted-foreground"
   return (
-    <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg", tone)}>
+    <span aria-hidden="true" className={cn("grid shrink-0 place-items-center", small ? "size-6 rounded-md [&_svg]:size-3.5" : "size-8 rounded-lg", tone)}>
       {deadline ? <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} className="size-4" />
         : status === "running" ? <Spinner className="size-4 motion-reduce:animate-none" />
         : status === "complete" ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} className="size-4" />
@@ -84,11 +94,10 @@ function stageCaption(stage: RunStage, now: number) {
  * Read-only backend progress drawn as a flow of stage nodes. The stage being worked on is
  * highlighted and the line leading into it animates. Narrow containers stack the stages.
  */
-export function RunProgressStages({ progress, label, onStagePress, pressable = [], extras = {}, active }: { progress: RunProgress; label: string; onStagePress?: (id: string) => void; /** Stages that open details when pressed. */ pressable?: string[]; /** Content under a stage's title, such as the buttons that complete it. */ extras?: Partial<Record<string, ReactNode>>; /** The stage whose action is the next step: highlighted, never dimmed. */ active?: string }) {
+export function RunProgressStages({ progress, label, onStagePress, pressable = [], extras = {}, active, detailed = false }: { progress: RunProgress; label: string; onStagePress?: (id: string) => void; /** Stages that open details when pressed. */ pressable?: string[]; /** Content under a stage's title, such as the buttons that complete it. */ extras?: Partial<Record<string, ReactNode>>; /** The stage whose action is the next step: highlighted, never dimmed. */ active?: string; /** Card-like nodes with a state badge and room for actions. */ detailed?: boolean }) {
   const { stages } = progress
-  const withActions = stages.some((stage) => extras[stage.id])
-  const nodeWidth = withActions ? actionWidth : baseWidth
-  const nodeHeight = withActions ? actionHeight : baseHeight
+  const nodeWidth = detailed ? detailedWidth : baseWidth
+  const nodeHeight = detailed ? detailedHeight : baseHeight
   const [now, setNow] = useState(() => Date.now())
   const hasDeadline = stages.some((stage) => stage.expiresAt)
   useEffect(() => {
@@ -125,7 +134,45 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
       >
         {/* A quiet dot grid marks this as a pipeline. No spotlight: the strip cannot be panned. */}
         <Flow.Background variant="dots" gap={16} className="size-full text-muted-foreground/30" />
-        {stages.map((stage, index) => <Flow.Node
+        {detailed ? stages.map((stage, index) => {
+          const deadline = deadlineState({ ...stage, expiresAt: stage.deadline })
+          const isActive = stage.id === active
+          const badge = isActive && (stage.status === "pending" || stage.status === "queued") ? { label: "Next step", color: "primary" as const } : badgeFor[stage.status]
+          const press = onStagePress && pressable.includes(stage.id) ? () => onStagePress(stage.id) : undefined
+          return <Flow.Node
+            key={stage.id}
+            id={stage.id}
+            position={place(index)}
+            draggable={false}
+            onPress={press}
+            data-stage-status={stage.status}
+            data-active={isActive || undefined}
+            style={{ width: nodeWidth, height: nodeHeight }}
+            className={cn(
+              "flex flex-col overflow-hidden transition-[opacity,box-shadow,border-color] duration-300",
+              press ? "cursor-pointer hover:border-primary/50" : "cursor-default active:cursor-default",
+              (stage.status === "pending" || stage.status === "skipped") && !isActive && "opacity-60",
+              (stage.status === "failed" || stage.status === "cancelled") && "border-destructive/50",
+              // Highlighted by class, not by the canvas's selection, which keeps the first node it was given.
+              (isActive || stage.status === "running") && "border-primary shadow-md ring-2 ring-primary/25"
+            )}
+          >
+            <Flow.NodeHeader className="px-3 py-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <StageIcon status={stage.status} small />
+                <Flow.NodeTitle className="truncate">{stage.title}</Flow.NodeTitle>
+              </span>
+              <Flow.NodeBadge color={badge.color} className="shrink-0">{badge.label}</Flow.NodeBadge>
+            </Flow.NodeHeader>
+            <Flow.NodeContent className="flex min-h-0 flex-1 flex-col justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <Flow.NodeDescription className="truncate text-xs">{press && stage.status === "failed" ? <span className="font-medium text-destructive">Click to view error</span> : stageCaption(stage, now)}</Flow.NodeDescription>
+                {stage.deadline && deadline && <p className={cn("truncate text-xs", deadline === "over" ? "text-destructive" : deadline === "soon" ? "text-warning-foreground dark:text-warning" : "text-muted-foreground")}>{deadline === "over" ? "Expired" : `Expires in ${remaining(stage.deadline, now)?.replace(" left", "")}`}</p>}
+              </div>
+              {extras[stage.id] && <div className="flex min-w-0 items-center gap-2">{extras[stage.id]}</div>}
+            </Flow.NodeContent>
+          </Flow.Node>
+        }) : stages.map((stage, index) => <Flow.Node
           key={stage.id}
           id={stage.id}
           position={place(index)}

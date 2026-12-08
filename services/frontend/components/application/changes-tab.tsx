@@ -4,7 +4,8 @@ import { Section } from "@/components/section"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/panelui/tooltip"
 import { Alert } from "@/components/panelui/alert"
 import { Card } from "@/components/panelui/card"
 import { Micro } from "@/components/panelui/micro"
@@ -155,7 +156,7 @@ function planPickerItems(plans: PlanRecord[], activeId: string | undefined, now:
     })
 }
 
-export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plansLoading, plansError, retryingPlans, onRetryPlans, decommissioning, canDeploy, canApprove, busy, hasPendingOperation, pendingAction, hasOwnershipConflict, onReviewOwnershipConflict, reviewResource, onReviewResourceChange, selectionResources, selectionFields, selectionRecreations = [], onRecreationChange, selectionDirty, onToggleResource, onToggleField, onResetSelection, onSaveSelection, ignoreRules, ignoreReasons, onIgnoreReasonChange, onSaveIgnore, onRemoveRule, requiredApprovals, approvedApprovals, approvalsComplete, approverRoles, approverMembers, approverOwners = [], approvalSummary, approvalError = null, autoApplyAfterApproval = false, approvalComment, onApprovalCommentChange, onApprove, onApply, onCreatePlan, onKeepNamespacesChange, progress, operation, planTask, operationDetails, approvalPending = false }: {
+export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plansLoading, plansError, retryingPlans, onRetryPlans, decommissioning, canDeploy, canApprove, busy, hasPendingOperation, pendingAction, hasOwnershipConflict, onReviewOwnershipConflict, reviewResource, onReviewResourceChange, selectionResources, selectionFields, selectionRecreations = [], onRecreationChange, selectionDirty, onToggleResource, onToggleField, onResetSelection, onSaveSelection, ignoreRules, ignoreReasons, onIgnoreReasonChange, onSaveIgnore, onRemoveRule, requiredApprovals, approvedApprovals, approvalsComplete, approverRoles, approverMembers, approverOwners = [], approvalSummary, approvalError = null, autoApplyAfterApproval = false, approvalComment, onApprovalCommentChange, onApprove, onApply, onCreatePlan, refresh, onKeepNamespacesChange, progress, operation, planTask, operationDetails, approvalPending = false }: {
   onKeepNamespacesChange?: (keep: boolean) => void
   workspaceId?: string
   plans: PlanRecord[]
@@ -204,6 +205,11 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   onApprove: () => Promise<void>
   onApply: () => void
   onCreatePlan: () => void
+  /**
+   * The "Check for changes" button this tab owns: filled when building a plan is the next
+   * step, outline otherwise. The page header leaves it out on this tab.
+   */
+  refresh?: { label: string; primary: boolean; disabled: boolean; disabledReason?: string }
   /** Live plan generation and sync progress. It belongs with the plan it produces and applies. */
   progress?: ReactNode
   /** The sync started from the open plan, if any. */
@@ -266,6 +272,11 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
                 <div className="space-y-3"><Input aria-label="Approval comment" value={approvalComment} maxLength={1000} onChange={(event) => onApprovalCommentChange(event.target.value)} placeholder="Comment (optional)" /><AffectedResources resources={activePlan.plan.changes.filter((change) => change.kind === "delete" || change.recreationRequired || change.takeover || change.identity.clusterScoped).map(change=>change.identity)} /></div>
               </ConfirmDisclosure>
 
+  const refreshButtonElement = refresh && <Button variant={refresh.primary ? "default" : "outline"} loading={pendingAction === "create-plan"} onClick={onCreatePlan} disabled={refresh.disabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" />{refresh.label}</Button>
+  const refreshButton = refresh && (refresh.disabled && refresh.disabledReason
+    ? <Tooltip><TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}>{refreshButtonElement}</TooltipTrigger><TooltipContent>{refresh.disabledReason}</TooltipContent></Tooltip>
+    : refreshButtonElement)
+
   const lifecycle = !plansLoading && plansError == null && (shownTask || activePlan) && <Card as="section" size="sm" aria-label={shownTask ? "Plan generation" : "Plan lifecycle"} className="mb-5 min-w-0"><Card.Content>
       <RunProgressStages
         label={shownTask ? "Plan generation stages" : "Plan lifecycle"}
@@ -281,15 +292,16 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
     {shownTask?.status === "failed" && <Sheet side="right" open={taskOpen} onOpenChange={setTaskOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Plan generation failed</SheetTitle></SheetHeader><SheetBody className="space-y-5 px-5 pb-6 sm:px-7"><ErrorOutput message={errorMessage(taskError(shownTask))} /><div className="flex flex-wrap items-center gap-2"><Button disabled={busy || hasPendingOperation || !canDeploy || decommissioning} loading={pendingAction === "create-plan"} onClick={() => { setTaskOpen(false); onCreatePlan() }}>Try again</Button><ErrorDetailsButton error={taskError(shownTask)} /></div></SheetBody></SheetContent></Sheet>}
     {operationDetails && <Sheet side="right" open={syncOpen} onOpenChange={setSyncOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Sync details</SheetTitle></SheetHeader><SheetBody className="px-5 pb-6 sm:px-7">{operationDetails}</SheetBody></SheetContent></Sheet>}
     {activePlan?.plan.requiresApproval && <Sheet side="right" open={approvalOpen} onOpenChange={setApprovalOpen}><SheetContent className="w-full max-w-2xl"><SheetHeader className="shrink-0 px-5 pt-5 pb-4 sm:px-7 sm:pt-6"><SheetTitle>Approval</SheetTitle></SheetHeader><SheetBody className="px-5 pb-6 sm:px-7"><PlanApprovalPanel record={activePlan} readOnly={planExpired} summary={approvalSummary} error={approvalError} required={requiredApprovals} approved={approvedApprovals} roles={approverRoles} members={approverMembers} owners={approverOwners} workspaceId={workspaceId} onResource={(identity) => { setApprovalOpen(false); onReviewResourceChange(diffId(identity)) }} actions={approvalAction} /></SheetBody></SheetContent></Sheet>}
-    <Section title={title} description={description} action={plans.length > 0 && <div className="w-96 max-w-full">
+    <Section title={title} description={description} action={(plans.length > 0 || refreshButton) && <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
       {/* Searchable: the history grows with every refresh, and the reader usually knows the date or change count. */}
-      <Combobox accessibilityLabel="Select plan" value={activePlan?.id ?? ""} onValueChange={(value) => { if (value) onSelectPlan(value) }} placeholder="Search plans…" emptyMessage="No plan matches">
+      {plans.length > 0 && <div className="w-96 max-w-full"><Combobox accessibilityLabel="Select plan" value={activePlan?.id ?? ""} onValueChange={(value) => { if (value) onSelectPlan(value) }} placeholder="Search plans…" emptyMessage="No plan matches">
         {planPickerItems(plans, activePlan?.id, now).map((item) => <Combobox.Item key={item.value} value={item.value} label={item.label} />)}
-      </Combobox>
+      </Combobox></div>}
+      {refreshButton}
     </div>}>
     {plansLoading ? <PlanLoading label="Loading plans and differences" />
       : plansError != null ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm"><span>Plans could not be loaded.</span><Button size="sm" loading={retryingPlans} onClick={onRetryPlans}>Retry</Button></div>
-      : !activePlan ? <EmptyState title="No review plan yet" description="Build a plan to render Git manifests and compare them with live, app-owned resources." />
+      : !activePlan ? <EmptyState title="No review plan yet" description={`${refresh ? `${refresh.label} renders` : "A plan renders"} the Git manifests and compares them with the live, app-owned resources.`} />
       : <div className="space-y-5">
         {planInactive && <Alert tone="warning" role="status">
           <Alert.Icon />
@@ -297,7 +309,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
           <Alert.Description>{planExpired ? `Expired ${new Date(activePlan.expiresAt).toLocaleString()}.` : "Git or the cluster changed since this plan was built."} It can no longer be approved or applied.{!canDeploy && " A workspace owner or deployer can generate a fresh plan."}</Alert.Description>
           <Alert.Actions>
             <Button size="sm" variant="outline" onClick={() => setExpandedExpiredPlan(expandedExpiredPlan === activePlan.id ? null : activePlan.id)}>{expandedExpiredPlan === activePlan.id ? "Hide old diff" : "View old diff"}</Button>
-            <Button size="sm" variant="outline" onClick={onCreatePlan} loading={pendingAction === "create-plan"} disabled={busy || hasPendingOperation || !canDeploy || decommissioning}>Refresh plan</Button>
+            {!refresh && <Button size="sm" variant="outline" onClick={onCreatePlan} loading={pendingAction === "create-plan"} disabled={busy || hasPendingOperation || !canDeploy || decommissioning}>Check for changes</Button>}
           </Alert.Actions>
         </Alert>}
 
@@ -309,7 +321,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
         {activePlan.status === "applied" && !appliedNoop && <Alert tone="success" role="status">
           <Alert.Icon />
           <Alert.Title>Plan successfully applied</Alert.Title>
-          <Alert.Description>These changes have already been executed. This plan is a historical snapshot, not a list of pending changes. Refresh the plan to compare Git with the current cluster state.</Alert.Description>
+          <Alert.Description>These changes have already been executed. This plan is a historical snapshot, not a list of pending changes. Check for changes to compare Git with the current cluster state.</Alert.Description>
           <Alert.Actions><Button size="sm" variant="outline" onClick={() => setExpandedAppliedPlan(expandedAppliedPlan === activePlan.id ? null : activePlan.id)}>{expandedAppliedPlan === activePlan.id ? "Hide applied diff" : "View applied diff"}</Button></Alert.Actions>
         </Alert>}
         {!appliedNoop && lifecycle}

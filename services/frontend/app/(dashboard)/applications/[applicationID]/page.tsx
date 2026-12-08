@@ -825,7 +825,7 @@ export default function ApplicationDetailPage() {
   const refreshButton = <Button loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled || refreshBlocked}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>
   const headerActions = application && <>
       {pendingData.workspace && <span role="status" className="text-sm text-muted-foreground">Loading permissions…</span>}
-      {refreshIsNextStep && (refreshBlocked
+      {refreshIsNextStep && activeTab !== "changes" && (refreshBlocked
         ? <Tooltip>
           <TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}>{refreshButton}</TooltipTrigger>
           <TooltipContent>Choose a namespace override before checking for changes</TooltipContent>
@@ -834,7 +834,7 @@ export default function ApplicationDetailPage() {
       {reviewIsNextStep && <Button onClick={() => selectTab("changes")}><span>Review {appStatus!.pendingChanges} {appStatus!.pendingChanges === 1 ? "change" : "changes"}</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} aria-hidden="true" data-icon="inline-end" /></Button>}
       {!aiInAttention && <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} />}
       <RowActions label={application.name} items={[
-        ...(!refreshIsNextStep && (canDeploy || canApprove) ? [{ label: refreshLabel, icon: RefreshIcon, disabled: createPlanDisabled || refreshBlocked, onSelect: () => void createPlan() }] : []),
+        ...(!refreshIsNextStep && activeTab !== "changes" && (canDeploy || canApprove) ? [{ label: refreshLabel, icon: RefreshIcon, disabled: createPlanDisabled || refreshBlocked, onSelect: () => void createPlan() }] : []),
         ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, separatorBefore: true, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
         ...(canApprove && manualPublication && !application.decommissioning ? [
           { label: "Update build setup", icon: Wrench01Icon, disabled: busy, onSelect: () => router.push(`/applications/${applicationID}/build-setup`) },
@@ -928,6 +928,7 @@ export default function ApplicationDetailPage() {
             requiredApprovals={requiredApprovals} approvedApprovals={approvedApprovals} approvalsComplete={approvalsComplete} approverRoles={displayedApproverRoles} approverMembers={displayedApproverMembers} approverOwners={displayedApproverOwners} approvalSummary={currentApprovalSummary} approvalError={approvalError && approvalError.planId === activePlanId ? approvalError.cause : null}
             autoApplyAfterApproval={(application.syncPolicy === "auto-safe" || application.syncPolicy === "auto") && !application.autoSyncPaused && !application.decommissioning && !activePlan?.plan.rollback && !activePlan?.plan.decommission}
             approvalComment={approvalComment} onApprovalCommentChange={setApprovalComment} onApprove={approvePlan} onApply={() => void applyPlan()} onCreatePlan={() => void createPlan()}
+            refresh={canDeploy || canApprove ? { label: refreshLabel, primary: refreshIsNextStep, disabled: createPlanDisabled || refreshBlocked, disabledReason: refreshBlocked ? "Choose a namespace override before checking for changes" : undefined } : undefined}
             operationDetails={visibleOperation && visibleOperation.planId === activePlan?.id ? operationBar(false) : undefined}
             approvalPending={backgroundTasks.tasks.some((task) => task.kind === "approval" && taskPending(task))}
             planTask={backgroundTasks.tasks.find((task) => task.kind === "plan")}

@@ -13,7 +13,7 @@ role, the application's state, and the selected Kubernetes credential's permissi
 | Applications | Create an application, or inspect applications discovered from Git. |
 | Application overview | Build a plan, inspect drift and health, and review reconciliation status. |
 | Plan review | Read the commit, destination, resource diff, ownership conflicts, and policy findings before approval or apply. |
-| Approvals | Review requests for the exact plan; expired or changed plans need fresh review. |
+| Approvals | Review requests for the exact plan: each shows the cluster and namespaces it changes and the commit it deploys, and can be filtered by cluster. Expired or changed plans need fresh review. |
 | Topology | Inspect managed resources and observed descendants; use the resource actions described below. |
 | Application Pull requests | Enable provider reporting, review PR plans, and manage preview settings. |
 | Test branch | Review a selected revision in the existing environment or create an isolated preview. |

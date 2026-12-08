@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,43 @@ type approvalInboxItem struct {
 	ClusterScoped          []string `json:"clusterScoped"`
 	Takeovers              []string `json:"takeovers"`
 	ChangeCount            int      `json:"changeCount"`
+	// Revision is the commit the plan deploys.
+	Revision string `json:"revision"`
+	// Destinations are the clusters and namespaces the plan changes, from its
+	// bindings, so a reviewer sees where it lands without opening it.
+	Destinations []approvalDestination `json:"destinations"`
+}
+
+type approvalDestination struct {
+	ClusterID   string   `json:"clusterId"`
+	ClusterName string   `json:"clusterName"`
+	Namespaces  []string `json:"namespaces"`
+	// ClusterScope is set when the plan may change cluster-scoped resources there.
+	ClusterScope bool `json:"clusterScope,omitempty"`
+}
+
+// planDestinations groups a plan's bindings by cluster, in binding order.
+// names resolves a cluster ID to its display name.
+func planDestinations(bindings []core.Binding, names func(string) string) []approvalDestination {
+	destinations := make([]approvalDestination, 0, 1)
+	index := map[string]int{}
+	for _, binding := range bindings {
+		position, ok := index[binding.ClusterID]
+		if !ok {
+			position = len(destinations)
+			index[binding.ClusterID] = position
+			destinations = append(destinations, approvalDestination{ClusterID: binding.ClusterID, ClusterName: names(binding.ClusterID), Namespaces: []string{}})
+		}
+		destination := &destinations[position]
+		if binding.ClusterScope {
+			destination.ClusterScope = true
+			continue
+		}
+		if !slices.Contains(destination.Namespaces, binding.Namespace) {
+			destination.Namespaces = append(destination.Namespaces, binding.Namespace)
+		}
+	}
+	return destinations
 }
 
 func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +119,19 @@ func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
 	items := make([]approvalInboxItem, 0)
 	applicationOptions := make(map[string]string)
 	roleCache := map[string]string{}
+	clusterOptions := make(map[string]string)
+	clusterNames := map[string]string{}
+	clusterName := func(id string) string {
+		if name, ok := clusterNames[id]; ok {
+			return name
+		}
+		name := id
+		if cluster, err := s.Store.ClusterByID(r.Context(), id); err == nil && cluster.Name != "" {
+			name = cluster.Name
+		}
+		clusterNames[id] = name
+		return name
+	}
 	for _, candidate := range candidates {
 		record, err := s.Store.PlanByID(r.Context(), candidate.PlanID)
 		if err != nil {
@@ -124,7 +175,16 @@ func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
 		if q.Get("applicationId") != "" && candidate.ApplicationID != q.Get("applicationId") {
 			continue
 		}
-		item := approvalInboxItem{PlanID: record.ID, PlanDigest: record.Plan.Digest, ApplicationID: candidate.ApplicationID, ApplicationName: candidate.ApplicationName, ApplicationGroupID: candidate.GroupID, WorkspaceID: candidate.WorkspaceID, WorkspaceName: candidate.WorkspaceName, Kind: record.Plan.ApprovalKind, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, RequiredApprovals: required, ApprovedApprovals: tally.Total, RequiredOwnerApprovals: core.RequiredOwnerApprovalCount(record.Plan), ApprovedOwnerApprovals: tally.Owners, ApplicationOwner: core.IsOwnerApprover(record.Plan, role, currentUser(r).ID), Deletions: []string{}, ClusterScoped: []string{}, Takeovers: []string{}, ChangeCount: len(record.Plan.Changes)}
+		destinations := planDestinations(record.Plan.Bindings, clusterName)
+		onCluster := q.Get("clusterId") == ""
+		for _, destination := range destinations {
+			clusterOptions[destination.ClusterID] = destination.ClusterName
+			onCluster = onCluster || destination.ClusterID == q.Get("clusterId")
+		}
+		if !onCluster {
+			continue
+		}
+		item := approvalInboxItem{PlanID: record.ID, PlanDigest: record.Plan.Digest, ApplicationID: candidate.ApplicationID, ApplicationName: candidate.ApplicationName, ApplicationGroupID: candidate.GroupID, WorkspaceID: candidate.WorkspaceID, WorkspaceName: candidate.WorkspaceName, Kind: record.Plan.ApprovalKind, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, RequiredApprovals: required, ApprovedApprovals: tally.Total, RequiredOwnerApprovals: core.RequiredOwnerApprovalCount(record.Plan), ApprovedOwnerApprovals: tally.Owners, ApplicationOwner: core.IsOwnerApprover(record.Plan, role, currentUser(r).ID), Deletions: []string{}, ClusterScoped: []string{}, Takeovers: []string{}, ChangeCount: len(record.Plan.Changes), Revision: record.Plan.Revision, Destinations: destinations}
 		if item.Kind == "" {
 			item.Kind = "sync"
 		}
@@ -183,7 +243,17 @@ func (s *Server) listApprovalInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		return options[i]["name"] < options[j]["name"]
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"items": items[start:end], "applications": options, "page": page, "limit": limit, "total": total, "hasMore": end < total})
+	clusters := make([]map[string]string, 0, len(clusterOptions))
+	for id, name := range clusterOptions {
+		clusters = append(clusters, map[string]string{"id": id, "name": name})
+	}
+	sort.Slice(clusters, func(i, j int) bool {
+		if clusters[i]["name"] == clusters[j]["name"] {
+			return clusters[i]["id"] < clusters[j]["id"]
+		}
+		return clusters[i]["name"] < clusters[j]["name"]
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items[start:end], "applications": options, "clusters": clusters, "page": page, "limit": limit, "total": total, "hasMore": end < total})
 }
 
 func (s *Server) batchApprovePlans(w http.ResponseWriter, r *http.Request) {

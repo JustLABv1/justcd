@@ -1399,6 +1399,10 @@ paths:
           name: applicationId
           schema: { type: string }
         - in: query
+          name: clusterId
+          description: Only plans that change this cluster.
+          schema: { type: string }
+        - in: query
           name: risk
           schema: { type: string, enum: [deletion, cluster, takeover, sync] }
         - in: query
@@ -1414,7 +1418,7 @@ paths:
           name: limit
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
-        '200': { description: Authorized, actionable requests with risk summaries and pagination metadata }
+        '200': { description: "Authorized, actionable requests with risk summaries, the revision and the destinations (cluster, namespaces) each plan changes, filter options for applications and clusters, and pagination metadata" }
   /approval-inbox/batch:
     post:
       summary: Queue independent approval checks for up to 20 reviewed plans

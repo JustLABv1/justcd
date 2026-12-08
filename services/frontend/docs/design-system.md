@@ -18,8 +18,9 @@ The page has three levels and never more:
 
 ### Surface colours
 
-Dark surfaces are one ladder, defined in `app/globals.css`. Each step is lighter than the one it
-sits on; a surface is never darker than its parent.
+Dark surfaces are one neutral ladder after bklit.com (shell `#111`, canvas `#161616`, card `#1b1b1b`,
+borders 6% white), defined in `app/globals.css`. Each step is lighter than the one it sits on; a
+surface is never darker than its parent.
 
 | Token | Utility | Used for |
 | --- | --- | --- |
@@ -45,8 +46,8 @@ A top-level page starts with its PageHeading,
 and nested pages show a breadcrumb above it. Search lives in the sidebar (⌘K) only. The current
 navigation item is marked by its tint alone.
 
-In the dark theme raised surfaces (Card, Frame, Kpi, `CollapsibleGroup`) have no border: the fill
-step separates them from what they sit on. A Card inside a Card keeps its border, and a Card that
+In the dark theme raised surfaces (Card, Frame, Kpi, `CollapsibleGroup`) keep a hairline border
+(`foreground/10`) on top of the fill step. A Card inside a Card keeps its border, and a Card that
 colours its own edge must set the `dark:` colour too, otherwise the dark rule wins.
 
 Rules:
@@ -217,8 +218,9 @@ no figure the attention digest already counts); attention digest (2/3) beside fu
 (waiting for review, recent syncs) as Frames in the side column (1/3); Delivery as one `Section surface`
 holding a `Kpi.Group`; then the chart and the AI digest side by side. A zero or empty figure is muted.
 
-**Radius**: `--radius` is 6px. Controls use `rounded-lg` (6px) or smaller, surfaces (Card, Frame, Kpi,
-groups, dialogs) `rounded-2xl` (10px). Do not hard-code pixel radii; a surface inset in a padded shell
+**Radius**: `--radius` is 10px, after bklit.com, and the steps are fixed sizes around it (`sm` 6px,
+`md` 8px, `lg` 10px, `xl` 12px, `2xl` 14px). Controls use `rounded-lg` (10px) or smaller, surfaces
+(Card, Frame, Kpi, groups, dialogs) `rounded-2xl` (14px). Do not hard-code pixel radii; a surface inset in a padded shell
 takes the shell's radius less its padding.
 
 **Settings** (Instance, Workspace, Connections, Application settings): `SettingsLayout`; sections

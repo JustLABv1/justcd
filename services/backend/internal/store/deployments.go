@@ -38,6 +38,10 @@ type Deployment struct {
 	Trigger          *GitPushTrigger `json:"trigger,omitempty"`
 	// FailedResources counts resources that ended failed in this run.
 	FailedResources int `json:"failedResources"`
+	// Verification says whether a successful run became healthy afterwards.
+	Verification *RolloutVerification `json:"verification,omitempty"`
+	// nextStartedAt bounds the verification: the next operation of the application.
+	nextStartedAt *time.Time
 }
 
 // ListDeployments returns finished sync and rollback runs, newest first.
@@ -50,7 +54,8 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
  COALESCE(p.revision,''),COALESCE(p.changes,'[]'::jsonb),p.rollback_target,p.trigger_info,
  COALESCE(s.id,''),COALESCE(s.resource_count,0),COALESCE(s.revision,''),
  CASE WHEN o.status='failed' THEN COALESCE(o.rollback_checkpoint_id,'') ELSE '' END,
- COALESCE(NULLIF(u.display_name,''),u.email,'')
+ COALESCE(NULLIF(u.display_name,''),u.email,''),
+ (SELECT MIN(n.started_at) FROM operations n WHERE n.application_id=o.application_id AND n.started_at>o.started_at)
  FROM operations o
  LEFT JOIN users u ON u.id=o.actor_id
  LEFT JOIN plans p ON p.id=o.plan_id
@@ -67,7 +72,7 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
 		var progress, changes, rollbackTarget, trigger []byte
 		var snapshotRevision string
 		if err := rows.Scan(&item.OperationID, &item.PlanID, &item.Type, &item.Status, &item.Message, &item.ActorID, &item.StartedAt, &item.FinishedAt, &item.ErrorCode, &progress,
-			&item.Revision, &changes, &rollbackTarget, &trigger, &item.RollbackTargetID, &item.ResourceCount, &snapshotRevision, &item.CheckpointID, &item.ActorName); err != nil {
+			&item.Revision, &changes, &rollbackTarget, &trigger, &item.RollbackTargetID, &item.ResourceCount, &snapshotRevision, &item.CheckpointID, &item.ActorName, &item.nextStartedAt); err != nil {
 			return nil, 0, err
 		}
 		if item.Revision == "" {
@@ -114,7 +119,59 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
 		}
 		out = append(out, item)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.verifyDeployments(ctx, applicationID, out, time.Now()); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// verifyDeployments adds a rollout verification to every successful run, from its
+// health gate when the application declares one, else from the health history.
+func (s *Store) verifyDeployments(ctx context.Context, applicationID string, items []Deployment, now time.Time) error {
+	if len(items) == 0 {
+		return nil
+	}
+	gates := map[string]*gateVerdict{}
+	rows, err := s.DB.QueryContext(ctx, `SELECT operation_id,status,message,finished_at FROM health_gate_checks WHERE application_id=$1 AND started_at>=$2`, applicationID, items[len(items)-1].StartedAt)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		gate := &gateVerdict{}
+		if err := rows.Scan(&id, &gate.Status, &gate.Message, &gate.FinishedAt); err != nil {
+			rows.Close()
+			return err
+		}
+		gates[id] = gate
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// At most 100 transitions are kept per application; older rollouts may have none left.
+	transitions, err := s.ApplicationHealthTransitions(ctx, applicationID, 100)
+	if err != nil {
+		return err
+	}
+	for i, j := 0, len(transitions)-1; i < j; i, j = i+1, j-1 {
+		transitions[i], transitions[j] = transitions[j], transitions[i]
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Status != "succeeded" {
+			continue
+		}
+		finished := item.StartedAt
+		if item.FinishedAt != nil {
+			finished = *item.FinishedAt
+		}
+		item.Verification = verifyRollout(finished, item.nextStartedAt, now, transitions, gates[item.OperationID])
+	}
+	return nil
 }
 
 // DeploymentChange is one resource change a run applied, without its manifests:

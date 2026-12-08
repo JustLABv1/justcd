@@ -55,6 +55,11 @@ The **History** tab starts with the rollout history: every finished sync and
 rollback with its revision, change counts, who started it and how long it took.
 A run that applied the same revision again is marked **Drift corrected**; the
 raw operations log, with resource actions and queued runs, opens below it.
+The result of a successful run says whether the changes landed: **Healthy**
+when the application became healthy afterwards, **Unhealthy** or **Not ready**
+when it did not within ten minutes (or before the next run), **Verifying** while
+that window is open, and **Applied** when no health was recorded for it. An
+application with a health gate is judged by the gate's verdict instead.
 The deployment the cluster runs now is marked **Current**. **Rollback** on an
 earlier successful deployment creates a reviewed rollback plan; failed runs offer
 **Retry** and, under the row menu, a restore of the state before the run.

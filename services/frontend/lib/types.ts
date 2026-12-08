@@ -837,6 +837,17 @@ export type DeploymentDetail = {
   resources: ResourceResult[]
 }
 
+/** Whether a successful run landed: the application became healthy afterwards. */
+export type RolloutVerification = {
+  status: "healthy" | "unhealthy" | "progressing" | "verifying" | "superseded" | "unknown"
+  /** "gate" for a declared health gate, "observed" for the recorded health history. */
+  source: "gate" | "observed"
+  reason?: string
+  message?: string
+  at?: string
+  resources?: ResourceHealthAssessment[]
+}
+
 export type Deployment = {
   operationId: string
   planId?: string
@@ -861,6 +872,7 @@ export type Deployment = {
   rollbackRevision?: string
   trigger?: { provider: string; ref: string; reportedCommit: string }
   failedResources: number
+  verification?: RolloutVerification
 }
 
 /** Result of `POST /applications/{id}/resource-sync`. */

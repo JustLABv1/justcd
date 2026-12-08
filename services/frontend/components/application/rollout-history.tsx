@@ -16,6 +16,7 @@ import { SectionLoading } from "@/components/section-loading"
 import { EmptyState, FormField, StatusBadge } from "@/components/ui-kit"
 import { api, errorMessage } from "@/lib/api"
 import { ago, runDuration } from "@/lib/relative-time"
+import { rolloutOutcome } from "@/lib/rollout-verification"
 import type { Application, Deployment, Operation, PlanRecord, WorkspaceMember } from "@/lib/types"
 
 const pageSize = 10
@@ -110,7 +111,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
     try { return await onCreateRollbackPlan(target) } finally { setRollingBack(null) }
   }
 
-  return <Section surface title="Rollout history" description="Each finished deployment with the revision it rolled out; select a revision to see its resources and diff. Rolling back creates a plan to review; nothing changes until it is applied."
+  return <Section surface title="Rollout history" description="Each finished deployment with the revision it rolled out and whether it became healthy; select a revision to see its resources and diff. Rolling back creates a plan to review; nothing changes until it is applied."
     action={canApprove && <Button size="sm" variant="outline" disabled={blocked} onClick={() => setRevisionOpen(true)}>Roll back to revision…</Button>}>
     {error ? <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Rollout history could not be loaded</Alert.Title><Alert.Description>{errorMessage(error)}</Alert.Description><Alert.Actions><Button variant="outline" size="sm" onClick={() => { setError(null); setRetry((value) => value + 1) }}>Retry</Button></Alert.Actions></Alert>
       : loading ? <SectionLoading label="Loading rollout history" />
@@ -138,7 +139,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
                 </div>
                 {item.status !== "succeeded" && item.message && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.message}{item.failedResources > 0 ? ` · ${item.failedResources} resource${item.failedResources === 1 ? "" : "s"} failed` : ""}</p>}
               </Table.Cell>
-              <Table.Cell><StatusBadge status={item.status} /></Table.Cell>
+              <Table.Cell>{(() => { const outcome = rolloutOutcome(item); return <span title={outcome.detail || undefined}><StatusBadge status={outcome.label} tone={outcome.tone} /></span> })()}</Table.Cell>
               <Table.Cell><ChangeCounts deployment={item} /></Table.Cell>
               <Table.Cell className="max-w-48 truncate text-sm">{startedBy(item, members)}</Table.Cell>
               <Table.Cell className="whitespace-nowrap text-xs text-muted-foreground"><time dateTime={item.finishedAt ?? item.startedAt} title={new Date(item.finishedAt ?? item.startedAt).toLocaleString()}>{ago(item.finishedAt ?? item.startedAt)}</time></Table.Cell>

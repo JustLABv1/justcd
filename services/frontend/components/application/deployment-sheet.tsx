@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight02Icon, Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { ArrowRight02Icon, CancelCircleIcon, CheckmarkCircle02Icon, Clock01Icon, Copy01Icon, HelpCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
@@ -17,8 +17,9 @@ import { api, errorMessage } from "@/lib/api"
 import { parseImage } from "@/lib/container-image"
 import { imageChanges } from "@/lib/image-changes"
 import { ago, runDuration } from "@/lib/relative-time"
+import { rolloutOutcome } from "@/lib/rollout-verification"
 import { identityKey } from "@/lib/topology-view"
-import type { Change, Deployment, DeploymentDetail, Identity, PlanRecord } from "@/lib/types"
+import type { Change, Deployment, DeploymentDetail, Identity, PlanRecord, ResourceHealthAssessment } from "@/lib/types"
 
 const kindTone = { create: "success", update: "info", delete: "destructive" } as const
 type Row = { identity: Identity; kind?: "create" | "update" | "delete"; changedPaths?: string[]; takeover?: boolean; result?: DeploymentDetail["resources"][number] }
@@ -34,6 +35,51 @@ function rowsOf(detail: DeploymentDetail): Row[] {
     return { ...change, result }
   })
   return [...rows, ...[...results.values()].map((result) => ({ identity: result.identity, result }))]
+}
+
+const objectKey = (identity: Identity) => `${identity.kind}/${identity.namespace}/${identity.name}`
+
+type StepState = "done" | "failed" | "waiting" | "unknown"
+const stepIcon = { done: CheckmarkCircle02Icon, failed: CancelCircleIcon, waiting: Clock01Icon, unknown: HelpCircleIcon }
+const stepTone = { done: "text-success-foreground dark:text-success", failed: "text-destructive", waiting: "text-warning-foreground dark:text-warning", unknown: "text-muted-foreground" }
+
+function RolloutStep({ state, title, children }: { state: StepState; title: string; children?: ReactNode }) {
+  return <li className="flex gap-3 py-2.5">
+    <HugeiconsIcon icon={stepIcon[state]} strokeWidth={1.8} aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${stepTone[state]}`} />
+    <div className="min-w-0 flex-1 text-sm"><p className="font-medium">{title}</p>{children && <div className="mt-0.5 text-muted-foreground">{children}</div>}</div>
+  </li>
+}
+
+/** Did it land: Kubernetes accepted the changes, then the application became healthy. */
+function RolloutSteps({ deployment, rows }: { deployment: Deployment; rows: Row[] | null }) {
+  const applied = rows?.filter((row) => row.result?.status === "succeeded").length ?? 0
+  const failed = rows?.filter((row) => row.result?.status === "failed").length ?? 0
+  const total = rows?.length ?? 0
+  const verification = deployment.verification
+  const outcome = rolloutOutcome(deployment)
+  const applyText = deployment.status === "succeeded"
+    ? rows && total > 0 && rows.some((row) => row.result) ? `${applied} of ${total} resource${total === 1 ? "" : "s"} accepted by Kubernetes.` : "Kubernetes accepted the changes."
+    : `${applied} of ${total} applied${failed ? ` · ${failed} failed` : ""}. ${deployment.status === "cancelled" ? "The run was cancelled." : "The run stopped."}`
+  const healthState: StepState = deployment.status !== "succeeded" ? "unknown"
+    : !verification || verification.status === "unknown" || verification.status === "superseded" ? "unknown"
+      : verification.status === "healthy" ? "done" : verification.status === "unhealthy" ? "failed" : "waiting"
+  const healthTitle = deployment.status !== "succeeded" ? "Not verified: the changes were not fully applied"
+    : healthState === "done" ? "Became healthy" : healthState === "failed" ? "Not healthy after the rollout" : healthState === "waiting" ? (verification?.status === "verifying" ? "Waiting for the application to become healthy" : "Not ready in time") : "Health not verified"
+  return <section aria-label="Rollout result">
+    <h3 className="text-sm font-medium">Rollout</h3>
+    <ol className="divide-y">
+      <RolloutStep state={deployment.status === "succeeded" ? "done" : "failed"} title={deployment.status === "succeeded" ? "Applied to the cluster" : "Not fully applied"}>{applyText}</RolloutStep>
+      <RolloutStep state={healthState} title={healthTitle}>
+        {deployment.status === "succeeded" && <>
+          <p>{outcome.detail}{verification?.at && <> · <time dateTime={verification.at} title={new Date(verification.at).toLocaleString()}>{new Date(verification.at).toLocaleString()}</time></>}</p>
+          {verification && verification.resources && verification.resources.length > 0 && <ul className="mt-1.5 space-y-1">
+            {verification.resources.map((resource) => <li key={objectKey(resource.identity)} className="break-words"><span className="font-medium text-foreground">{resource.identity.kind} {resource.identity.name}</span> · {resource.reason}{resource.message ? `: ${resource.message}` : ""}</li>)}
+          </ul>}
+          {healthState === "unknown" && verification?.source !== "gate" && <p className="mt-1">JustCD judges a rollout by the application&apos;s workload health in the ten minutes after it; declare a health gate to make it part of the deployment.</p>}
+        </>}
+      </RolloutStep>
+    </ol>
+  </section>
 }
 
 function CopySha({ sha }: { sha: string }) {
@@ -78,14 +124,15 @@ function ImageSummary({ changes }: { changes: Change[] }) {
 }
 
 /** A resource result only earns a badge when it is not the run's own outcome. */
-function ResultMark({ row, runSucceeded }: { row: Row; runSucceeded: boolean }) {
+function ResultMark({ row, runSucceeded, health }: { row: Row; runSucceeded: boolean; health?: ResourceHealthAssessment }) {
   const result = row.result
+  if (health && (!result || result.status === "succeeded")) return <StatusBadge status="Unhealthy" tone="destructive" />
   if (!result) return runSucceeded ? null : <span className="text-xs text-muted-foreground">Not reached</span>
   if (result.status !== "succeeded") return <StatusBadge status={result.status} />
   return result.attemptCount > 1 ? <span className="text-xs text-muted-foreground">{result.attemptCount} attempts</span> : null
 }
 
-function ResourceRow({ row, plan, runSucceeded, defaultOpen }: { row: Row; plan: PlanState; runSucceeded: boolean; defaultOpen: boolean }) {
+function ResourceRow({ row, plan, runSucceeded, defaultOpen, health }: { row: Row; plan: PlanState; runSucceeded: boolean; defaultOpen: boolean; health?: ResourceHealthAssessment }) {
   const name = `${row.identity.kind} ${row.identity.name}`
   const change = plan.status === "loaded" ? plan.record.plan.changes.find((item) => identityKey(item.identity) === identityKey(row.identity)) : undefined
   const failure = row.result?.failureDetail || (row.result?.status === "failed" ? row.result.message : undefined)
@@ -97,12 +144,13 @@ function ResourceRow({ row, plan, runSucceeded, defaultOpen }: { row: Row; plan:
         {row.identity.namespace && <span className="text-xs text-muted-foreground">{row.identity.namespace}</span>}
         {row.takeover && <Badge variant="warning" size="sm">Ownership takeover</Badge>}
       </span>
-      <ResultMark row={row} runSucceeded={runSucceeded} />
+      <ResultMark row={row} runSucceeded={runSucceeded} health={health} />
     </CollapsibleTrigger>
     <CollapsibleContent>
       <div className="space-y-3 pb-4 pl-1 text-sm">
         {failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>{name} failed{row.result && row.result.attemptCount > 1 ? ` after ${row.result.attemptCount} attempts` : ""}</Alert.Title><Alert.Description className="break-words">{failure}</Alert.Description></Alert>}
-        {row.changedPaths && row.changedPaths.length > 0 && <p className="text-muted-foreground">Changed fields: <span className="break-all font-mono text-xs text-foreground">{row.changedPaths.join(", ")}</span></p>}
+        {health && !failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Applied, but not healthy afterwards</Alert.Title><Alert.Description className="break-words">{health.reason}{health.message ? `: ${health.message}` : ""}</Alert.Description></Alert>}
+                {row.changedPaths && row.changedPaths.length > 0 && <p className="text-muted-foreground">Changed fields: <span className="break-all font-mono text-xs text-foreground">{row.changedPaths.join(", ")}</span></p>}
         {!row.kind ? null
           : plan.status === "loading" ? <SectionLoading label={`Loading diff of ${name}`} />
             : change ? <div className="overflow-hidden rounded-lg border"><ManifestDiff before={change.before} after={change.after} changedPaths={change.changedPaths} takeover={change.takeover} /></div>
@@ -152,6 +200,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
   const rows = current?.detail ? rowsOf(current.detail) : []
   const failed = rows.filter((row) => row.result?.status === "failed").length
   const runSucceeded = deployment?.status === "succeeded"
+  const unhealthy = new Map((deployment?.verification?.status === "unhealthy" || deployment?.verification?.status === "progressing" ? deployment.verification.resources ?? [] : []).map((resource) => [objectKey(resource.identity), resource]))
   const duration = deployment ? runDuration(deployment.startedAt, deployment.finishedAt) : null
   return <Sheet side="right" open={deployment !== null} onOpenChange={onOpenChange}>
     <SheetContent className="flex w-full max-w-full flex-col lg:max-w-[min(68rem,64vw)]">
@@ -160,7 +209,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
           <SheetTitle className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {deployment.type === "rollback" ? "Rollback" : "Deployment"} of
             <span className="inline-flex items-center gap-0.5"><span className="font-mono" title={deployment.revision}>{deployment.revision?.slice(0, 7) ?? "unknown revision"}</span>{deployment.revision && <CopySha sha={deployment.revision} />}</span>
-            <StatusBadge status={deployment.status} />
+            {(() => { const outcome = rolloutOutcome(deployment); return <StatusBadge status={outcome.label} tone={outcome.tone} /> })()}
           </SheetTitle>
           <SheetDescription>
             {startedBy} · <time dateTime={deployment.finishedAt ?? deployment.startedAt} title={new Date(deployment.finishedAt ?? deployment.startedAt).toLocaleString()}>{ago(deployment.finishedAt ?? deployment.startedAt)}</time>
@@ -170,6 +219,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
         </SheetHeader>
         <SheetBody className="space-y-5 px-5 pt-1 pb-6">
           {!runSucceeded && deployment.message && <Alert tone={deployment.status === "failed" ? "destructive" : "warning"} variant="inline"><Alert.Icon /><Alert.Title>{deployment.status === "failed" ? "The run failed" : "The run was cancelled"}</Alert.Title><Alert.Description className="break-words">{deployment.message}</Alert.Description></Alert>}
+          <RolloutSteps deployment={deployment} rows={current?.detail ? rows : null} />
           {planState.status === "loading" ? <Skeleton className="h-24 w-full motion-reduce:animate-none" /> : planState.status === "loaded" && <ImageSummary changes={planState.record.plan.changes} />}
           {current?.error ? <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>The deployed resources could not be loaded</Alert.Title><Alert.Description>{errorMessage(current.error)}</Alert.Description><Alert.Actions><Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry</Button></Alert.Actions></Alert>
             : !current ? <SectionLoading label="Loading deployed resources" />
@@ -178,7 +228,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
                   <h3 className="text-sm font-medium">
                     {rows.length} resource{rows.length === 1 ? "" : "s"}{failed > 0 && <span className="font-normal text-muted-foreground"> · {failed} failed</span>}
                   </h3>
-                  <div>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} runSucceeded={runSucceeded} defaultOpen={rows.length === 1 || row.result?.status === "failed"} />)}</div>
+                  <div>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} runSucceeded={runSucceeded} health={unhealthy.get(objectKey(row.identity))} defaultOpen={rows.length === 1 || row.result?.status === "failed" || unhealthy.has(objectKey(row.identity))} />)}</div>
                 </section>}
         </SheetBody>
         {actions && <SheetFooter className="shrink-0 flex-row flex-wrap justify-end gap-2 border-t px-5 py-3">{actions}</SheetFooter>}

@@ -1168,7 +1168,7 @@ paths:
   /applications/{applicationID}/deployments:
     get:
       summary: Rollout history of finished sync and rollback runs, newest first
-      description: Each entry carries the deployed revision, change counts, the actor, and the rollback target or pre-run checkpoint that restores it. Supports limit (1–100, default 20) and offset.
+      description: Each entry carries the deployed revision, change counts, the actor, and the rollback target or pre-run checkpoint that restores it. Successful runs carry a verification (healthy, unhealthy, progressing, verifying, superseded or unknown) from the application's health gate or its recorded health within ten minutes of the run. Supports limit (1–100, default 20) and offset.
       responses:
         '200': { description: Items, total and hasMore }
   /applications/{applicationID}/deployments/{operationID}:

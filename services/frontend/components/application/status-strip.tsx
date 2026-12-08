@@ -11,6 +11,7 @@ import { api } from "@/lib/api"
 import { clusterHealth } from "@/lib/connection-health"
 import { ago, runDuration } from "@/lib/relative-time"
 import { summarizeRuntime } from "@/lib/runtime-summary"
+import { rolloutOutcome } from "@/lib/rollout-verification"
 import type { ApplicationStatus } from "@/lib/application-status"
 import type { ClusterStatus } from "@/hooks/use-cluster-statuses"
 import type { Application, Deployment, Operation, ResourceTopology, WorkspaceMember } from "@/lib/types"
@@ -99,7 +100,11 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     : deployment ? <><span className="font-mono" title={deployment.revision}>{deployment.revision?.slice(0, 7) ?? "–"}</span> · {ago(deployment.finishedAt ?? deployment.startedAt)}</>
       : "–"
   const duration = deployment ? runDuration(deployment.startedAt, deployment.finishedAt) : null
+  // "Succeeded" only means Kubernetes accepted the changes; the outcome says whether they landed.
+  const outcome = deployment ? rolloutOutcome(deployment) : null
+  const landed = outcome && ["Unhealthy", "Not ready", "Verifying"].includes(outcome.label) ? outcome.detail : null
   const lastDetail = activeRun ? `Started ${ago(activeRun.startedAt)} by ${startedBy(activeRun, members)}`
+    : landed ? landed
     : deployment ? [startedBy(deployment, members), duration && `took ${duration}`, deployment.failedResources > 0 && `${deployment.failedResources} resource${deployment.failedResources === 1 ? "" : "s"} failed`].filter(Boolean).join(" · ")
       : operationsError != null ? "Recent runs could not be loaded" : "No deployment has run yet"
 
@@ -114,7 +119,7 @@ export function ApplicationStatusStrip({ application, status, topology, topology
       value={<>{tracking}{synced ? <> → <span className="font-mono" title={synced}>{synced.slice(0, 7)}</span></> : ""}</>}
       detail={syncDetail} />
     <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab("activity")} aria-label="Last sync. Open history" />}
-      badge={activeRun ? <StatusBadge status={activeRun.status} /> : deployment ? <StatusBadge status={deployment.status} /> : <StatusBadge status="Never synced" tone="neutral" />}
+      badge={activeRun ? <StatusBadge status={activeRun.status} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
       value={lastValue} detail={lastDetail} />
     <StatusCard label="Destination" render={<Link href={`/workspaces/${application.workspaceId}/connections/clusters`} aria-label={`Destination cluster ${application.clusterName || application.clusterId}. Open cluster connections`} />}
       badge={health ? <StatusBadge status={health.label} tone={clusterTone[health.level]} /> : null}

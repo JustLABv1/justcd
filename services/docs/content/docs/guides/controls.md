@@ -51,7 +51,10 @@ next to the plan picker instead. Above a plan's diff, its lifecycle runs from
 **Complete**, each step showing its state. The step that
 comes next is highlighted and holds its action: **Approve** in the Approval step
 (with the faces of those who approved), then **Sync application** in the Sync
-step. **Approval details** below it says why approval is required, who approved
+step. When JustScan is connected, **Image scans** hangs off the Plan step as an
+optional side branch with dashed lines: **Scan images** starts the scans and
+**View images** lists each image with its result. Scanning never blocks approval
+or the sync. **Approval details** below it says why approval is required, who approved
 and who can approve. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its

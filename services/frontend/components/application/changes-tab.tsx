@@ -24,7 +24,7 @@ import { RunProgressStages } from "@/components/application/run-progress"
 import { planLifecycleProgress, planRunProgress } from "@/lib/run-progress"
 import { immutablePaths, planReviewStatus } from "@/lib/plan-review"
 import { ManifestDiff } from "@/components/manifest-diff"
-import { PlanImageScans } from "@/components/application/plan-image-scans"
+import { imageScansBranch, usePlanImageScans } from "@/components/application/plan-image-scans"
 import { PlanReview } from "@/components/plan-review"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
@@ -234,6 +234,8 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const shownTask = planTask && (taskPending(planTask) || planTask.status === "failed") ? planTask : undefined
   const planExpired = Boolean(activePlan && planReviewStatus(activePlan, now) === "expired")
   const planActionable = activePlan?.status === "current" && !planExpired
+  // Image scans are an optional side step of the flow; a deletion has no images to scan.
+  const imageScans = usePlanImageScans(activePlan && !activePlan.plan.decommission && activePlan.plan.changes.length > 0 ? activePlan.id : undefined, canDeploy && planActionable)
 
   const counts = activePlan?.plan.changes.reduce((acc, item) => ({ ...acc, [item.kind]: acc[item.kind] + 1 }), { create: 0, update: 0, delete: 0 })
   const title = activePlan?.plan.rollback ? "Rollback plan & diff" : activePlan?.plan.decommission ? "Deletion plan & diff" : "Plan & diff"
@@ -308,6 +310,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
         onStagePress={() => { if (shownTask) setTaskOpen(true); else setSyncOpen(true) }}
         extras={stageExtras}
         detailed={!shownTask}
+        branch={!shownTask && imageScans ? imageScansBranch(imageScans, "ready") : undefined}
         active={reviewing ? (selectionDirty ? undefined : waitingForApproval ? "approval" : "apply") : undefined}
       />
       {reviewing && activePlan && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-3">
@@ -382,7 +385,6 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
               <Switch id="keep-decommission-namespaces" aria-describedby="keep-namespace-description" checked={Boolean(activePlan.plan.selection?.keepNamespaces)} onCheckedChange={(checked) => onKeepNamespacesChange?.(checked)} disabled={blocked || !canApprove || !planActionable || !onKeepNamespacesChange} />
             </div>
           )}
-          {!activePlan.plan.decommission && <PlanImageScans key={`image-scans-${activePlan.id}`} planId={activePlan.id} canScan={canDeploy && planActionable} />}
           <PlanReview emptyDescription={activePlan.plan.rollback ? "The target matches the managed state. Applying will pin the source and pause reconciliation." : "Git and the managed fields match, or all differences are excluded."} canvasHeader={<div className="flex flex-wrap items-center gap-2"><StatusBadge status={planReviewStatus(activePlan, now)} />{(["create", "update", "delete"] as const).filter((kind) => counts?.[kind]).map((kind) => <Badge key={kind} variant="outline">{counts?.[kind]} {kind}</Badge>)}<span className="text-xs text-muted-foreground" title={`Plan digest ${activePlan.plan.digest}`}>Commit <span className="font-mono">{activePlan.plan.revision.slice(0, 12)}</span>{!planActionable && ` · ${planExpired ? "expired" : "expires"} ${new Date(activePlan.expiresAt).toLocaleString()}`}</span></div>} showApprovalEvidence={false} key={`plan-review-${activePlan.id}`} workspaceId={workspaceId} plan={activePlan.plan} changes={activePlan.plan.changes} ignored={activePlan.plan.ignored ?? []} selected={reviewResource} onSelect={onReviewResourceChange} identityKey={changeIdentityKey} isExcluded={(change) => selectionResources.some((identity) => sameIdentity(identity, change.identity))} renderChange={(change, ignored) => <DiffCard selectionDirty={selectionDirty} savingSelection={pendingAction === "selection"} onSaveSelection={onSaveSelection} recreationPolicy={selectionRecreations.find(item => sameIdentity(item.identity, change.identity))?.propagationPolicy ?? ""} onRecreationChange={onRecreationChange ? policy => onRecreationChange(change.identity, policy) : undefined} retainedNamespace={Boolean(ignored && activePlan.plan.decommission && activePlan.plan.selection?.keepNamespaces && change.identity.apiVersion === "v1" && change.identity.kind === "Namespace" && change.identity.clusterScoped)} readOnly={planExpired} change={change} ignored={ignored} canSelect={planActionable && canDeploy && !activePlan.plan.decommission && !activePlan.plan.rollback} canManageIgnores={planActionable && canApprove && !activePlan.plan.decommission && !activePlan.plan.rollback} excluded={selectionResources.some((identity) => sameIdentity(identity, change.identity))} excludedPaths={selectionFields.filter((field) => sameIdentity(field.identity, change.identity)).map((field) => field.path)} permanentResourceIgnore={ignoreRules.some((rule) => !rule.path && sameIdentity(rule.identity, change.identity))} permanentFieldIgnores={ignoreRules.filter((rule) => Boolean(rule.path) && sameIdentity(rule.identity, change.identity)).map((rule) => rule.path!)} reason={ignoreReasons[diffId(change.identity)] ?? ""} onReasonChange={(reason) => onIgnoreReasonChange(diffId(change.identity), reason)} onToggleResource={() => onToggleResource(change.identity)} onToggleField={(path) => onToggleField(change.identity, path)} onSaveIgnore={(path) => onSaveIgnore(change.identity, path, ignoreReasons[diffId(change.identity)] ?? "")} busy={busy} />} />
 
         </>}

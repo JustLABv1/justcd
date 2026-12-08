@@ -3,9 +3,8 @@
 import { Section } from "@/components/section"
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { formatDistanceToNow } from "date-fns"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, RefreshIcon } from "@hugeicons/core-free-icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/panelui/tooltip"
 import { Alert } from "@/components/panelui/alert"
 import { Card } from "@/components/panelui/card"
@@ -237,7 +236,6 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const planActionable = activePlan?.status === "current" && !planExpired
 
   const counts = activePlan?.plan.changes.reduce((acc, item) => ({ ...acc, [item.kind]: acc[item.kind] + 1 }), { create: 0, update: 0, delete: 0 })
-  const deletionCount = (counts?.delete ?? 0) + (activePlan?.plan.changes.filter(change => change.recreation).length ?? 0)
   const title = activePlan?.plan.rollback ? "Rollback plan & diff" : activePlan?.plan.decommission ? "Deletion plan & diff" : "Plan & diff"
   const description = activePlan?.plan.rollback ? "A rollback is a new reviewed plan that restores a recorded deployment or Git revision." : activePlan?.plan.decommission ? "Every managed resource below will be checked again before it is deleted." : undefined
   const planInactive = Boolean(activePlan && !planActionable && activePlan.status !== "applied")
@@ -267,7 +265,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
 
   const recreationBlocked = activePlan?.plan.changes.some(change => change.recreationRequired && (!change.recreation || change.recreationBlocked))
 
-  const approvalAction = activePlan && activePlan.plan.requiresApproval && <ConfirmDisclosure trigger={approvalSummary?.currentUserApproved ? <><HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden="true" />Approval recorded</> : approvalsComplete ? "Approvals complete" : "Approve plan"} triggerVariant="default" confirmVariant="default" title="Approve this exact plan?" description={`${requiredApprovals} distinct eligible workspace members must approve this exact plan before it can be applied.${autoApplyAfterApproval ? " The final approval queues this exact plan automatically after rechecking it." : " Applying is a separate action after approval."}`} confirmLabel={autoApplyAfterApproval && approvedApprovals + 1 >= requiredApprovals ? "Approve and sync" : "Approve plan"} onConfirm={onApprove} disabled={blocked || recreationBlocked || hasOwnershipConflict || selectionDirty || !approvalSummary?.canApprove || !planActionable}>
+  const approvalAction = activePlan && activePlan.plan.requiresApproval && <ConfirmDisclosure trigger="Approve" triggerVariant="default" confirmVariant="default" title="Approve this exact plan?" description={`${requiredApprovals} distinct eligible workspace members must approve this exact plan before it can be applied.${autoApplyAfterApproval ? " The final approval queues this exact plan automatically after rechecking it." : " Applying is a separate action after approval."}`} confirmLabel={autoApplyAfterApproval && approvedApprovals + 1 >= requiredApprovals ? "Approve and sync" : "Approve plan"} onConfirm={onApprove} disabled={blocked || recreationBlocked || hasOwnershipConflict || selectionDirty || !approvalSummary?.canApprove || !planActionable}>
                 <div className="space-y-3"><Input aria-label="Approval comment" value={approvalComment} maxLength={1000} onChange={(event) => onApprovalCommentChange(event.target.value)} placeholder="Comment (optional)" /><AffectedResources resources={activePlan.plan.changes.filter((change) => change.kind === "delete" || change.recreationRequired || change.takeover || change.identity.clusterScoped).map(change=>change.identity)} /></div>
               </ConfirmDisclosure>
 
@@ -276,20 +274,8 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
     ? <Tooltip><TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}>{refreshButtonElement}</TooltipTrigger><TooltipContent>{refresh.disabledReason}</TooltipContent></Tooltip>
     : refreshButtonElement)
 
-  const lifecycle = !plansLoading && plansError == null && (shownTask || activePlan) && <Card as="section" size="sm" aria-label={shownTask ? "Plan generation" : "Plan lifecycle"} className="mb-5 min-w-0"><Card.Content>
-      <RunProgressStages
-        label={shownTask ? "Plan generation stages" : "Plan lifecycle"}
-        progress={shownTask ? planRunProgress(shownTask) : planLifecycleProgress({ plan: activePlan!, operation, required: requiredApprovals, approved: approvedApprovals, expired: planExpired, approvalPending, canApprove: Boolean(approvalSummary?.canApprove && !approvalSummary.currentUserApproved) })}
-        pressable={shownTask ? (shownTask.status === "failed" ? ["generating", "queued"] : []) : operation && operationDetails ? ["apply", "complete"] : []}
-        onStagePress={() => { if (shownTask) setTaskOpen(true); else setSyncOpen(true) }}
-      />
-    </Card.Content></Card>
-
-  // The review card: what the plan is waiting for and the one action that moves it on.
-  // It replaces a stage diagram, a sticky bar and an approval sheet that said the same thing three times.
+  // Review variables: what the plan waits for and who can move it on.
   const waitingForApproval = Boolean(activePlan?.plan.requiresApproval && !approvalsComplete)
-  const ownersMissing = Math.max(0, (approvalSummary?.requiredOwnerApprovals ?? 0) - (approvalSummary?.approvedOwnerApprovals ?? 0))
-  const approvalsMissing = Math.max(1, requiredApprovals - approvedApprovals, ownersMissing)
   const userCanApprove = Boolean(approvalSummary?.canApprove && !approvalSummary.currentUserApproved)
   const approverNames = [...approverRoles.map(role => role.charAt(0).toUpperCase() + role.slice(1)), ...approverMembers.map(member => member.label), ...(activePlan?.plan.ownerApproval ? ["an application owner"] : [])]
   const approverText = approverNames.length > 1 ? `${approverNames.slice(0, -1).join(", ")} or ${approverNames.at(-1)}` : approverNames[0] ?? "an eligible member"
@@ -301,54 +287,42 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const approvedByText = approvedBy.length > 2 ? `${approvedBy.slice(0, 2).map(approverName).join(", ")} and ${approvedBy.length - 2} more` : approvedBy.map(approverName).join(" and ")
   const operationActive = operation?.status === "queued" || operation?.status === "running"
   // Where the plan stands in the whole delivery, so the card also says what comes after this step.
-  const steps: { label: string; state: "done" | "current" | "next" }[] = activePlan ? [
-    { label: "Plan", state: "done" },
-    ...(activePlan.plan.requiresApproval ? [{ label: `Approval ${approvedApprovals}/${requiredApprovals}`, state: waitingForApproval ? "current" as const : "done" as const }] : []),
-    { label: activePlan.plan.decommission ? "Delete" : "Sync", state: waitingForApproval || selectionDirty ? "next" : "current" },
-    { label: "Healthy", state: "next" },
-  ] : []
-  const decision = activePlan && planActionable && !operationActive && <Card as="section" size="sm" aria-label="Plan review" className="min-w-0"><Card.Content className="space-y-3">
-    <ol aria-label="Delivery steps" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-      {steps.map((step, index) => <li key={step.label} className="flex items-center gap-2">
-        {index > 0 && <span aria-hidden="true" className="h-px w-6 bg-border" />}
-        <span className={`inline-flex items-center gap-1.5 ${step.state === "current" ? "font-medium text-foreground" : "text-muted-foreground"}`} aria-current={step.state === "current" ? "step" : undefined}>
-          {step.state === "done" ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} aria-hidden="true" className="size-3.5 text-success-foreground dark:text-success" />
-            : <span aria-hidden="true" className={`size-2 rounded-full ${step.state === "current" ? "bg-primary ring-4 ring-primary/20" : "border border-muted-foreground/50"}`} />}
-          {step.label}<span className="sr-only">{step.state === "done" ? ", done" : step.state === "current" ? ", current step" : ", not started"}</span>
-        </span>
-      </li>)}
-    </ol>
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-semibold">{selectionDirty ? "Selection changed"
-          : waitingForApproval ? (approvalPending ? "Recording approval…" : `Waiting for ${approvalsMissing} approval${approvalsMissing === 1 ? "" : "s"}`)
-          : activePlan.plan.requiresApproval ? "Approved, ready to apply" : "Ready to sync"}</h3>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          {activePlan.plan.changes.length} change{activePlan.plan.changes.length === 1 ? "" : "s"}{deletionCount > 0 && <span className="text-destructive"> · {deletionCount} deletion{deletionCount === 1 ? "" : "s"}</span>}
-          {" · "}<time dateTime={activePlan.expiresAt} title={new Date(activePlan.expiresAt).toLocaleString()} className={Date.parse(activePlan.expiresAt) - now < 5 * 60_000 ? "text-warning-foreground dark:text-warning" : undefined}>expires {formatDistanceToNow(new Date(activePlan.expiresAt), { addSuffix: true })}</time>
-        </p>
-        <p id="plan-apply-blocked-reason" role="status" className="mt-1 text-sm text-muted-foreground">
-          {selectionDirty ? "Save to build a new plan from your selection; approvals start over."
+  const reviewing = Boolean(activePlan && planActionable && !operationActive && !shownTask)
+  // Approval and sync happen in their own stage of the flow: the approvers' faces and the
+  // Approve button sit in the Approval node, the Sync button in the Apply node.
+  const stageExtras: Partial<Record<string, ReactNode>> = reviewing && activePlan ? {
+    ...(activePlan.plan.requiresApproval ? { approval: <div className="flex min-w-0 items-center gap-2">
+      {approvedBy.length > 0 && <AvatarGroup size="xs" max={4} label="Approved by">{approvedBy.map(approval => <ApproverAvatar key={approval.id} name={approverName(approval)} approved />)}</AvatarGroup>}
+      {waitingForApproval && !selectionDirty && userCanApprove ? approvalAction
+        : waitingForApproval && !approvalPending ? <span className="truncate text-xs text-muted-foreground">{approvalSummary?.currentUserApproved ? "Waiting for others" : `${approverText}`}</span>
+        : null}
+    </div> } : {}),
+    ...(!waitingForApproval && !selectionDirty ? { apply: <Button size="sm" variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
+  } : {}
+
+  const lifecycle = !plansLoading && plansError == null && (shownTask || activePlan) && <Card as="section" size="sm" aria-label={shownTask ? "Plan generation" : "Plan lifecycle"} className="mb-5 min-w-0"><Card.Content className="space-y-3">
+      <RunProgressStages
+        label={shownTask ? "Plan generation stages" : "Plan lifecycle"}
+        progress={shownTask ? planRunProgress(shownTask) : planLifecycleProgress({ plan: activePlan!, operation, required: requiredApprovals, approved: approvedApprovals, expired: planExpired, approvalPending })}
+        pressable={shownTask ? (shownTask.status === "failed" ? ["generating", "queued"] : []) : operation && operationDetails ? ["apply", "complete"] : []}
+        onStagePress={() => { if (shownTask) setTaskOpen(true); else setSyncOpen(true) }}
+        extras={stageExtras}
+        active={reviewing ? (selectionDirty ? undefined : waitingForApproval ? "approval" : "apply") : undefined}
+      />
+      {reviewing && activePlan && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-3">
+        <p id="plan-apply-blocked-reason" role="status" className="min-w-0 flex-1 text-sm text-muted-foreground">
+          {selectionDirty ? "Your selection changed. Save it to build a new plan; approvals start over."
             : waitingForApproval ? (approvalSummary?.currentUserApproved ? `Your approval is recorded. ${approverText} can give the rest.`
               : userCanApprove ? `Review the changes below, then approve.${autoApplyAfterApproval ? " The last approval syncs it automatically." : ""}`
               : approvalSummary ? `Needs approval from ${approverText}. You are not eligible under this plan's rule.` : "Checking approvals…")
-            : applyBlockedReason}
+            : applyBlockedReason ?? (approvedBy.length ? `Approved by ${approvedByText}. Ready to sync.` : "Ready to sync.")}
         </p>
-        {approvedBy.length > 0 && !selectionDirty && <div className="mt-2 flex min-w-0 items-center gap-2">
-          <AvatarGroup size="sm" max={5} label="Approved by">{approvedBy.map(approval => <ApproverAvatar key={approval.id} name={approverName(approval)} approved />)}</AvatarGroup>
-          <span className="min-w-0 truncate text-sm text-muted-foreground" title={approvedBy.map(approval => `${approverName(approval)}${approval.createdAt ? ` · ${new Date(approval.createdAt).toLocaleString()}` : ""}${approval.comment ? ` · “${approval.comment}”` : ""}`).join("\n")}>Approved by {approvedByText}{approvedBy.length === 1 && approvedBy[0].createdAt ? ` · ${formatDistanceToNow(new Date(approvedBy[0].createdAt), { addSuffix: true })}` : ""}{approvedBy.length === 1 && approvedBy[0].comment ? ` · “${approvedBy[0].comment}”` : ""}</span>
-        </div>}
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {selectionDirty ? <><Button variant="outline" onClick={onResetSelection} disabled={busy}>Reset selection</Button><Button onClick={onSaveSelection} loading={pendingAction === "selection"} disabled={blocked || !canDeploy}>Save selection</Button></>
-          : waitingForApproval ? (userCanApprove && approvalAction)
-          : <Button variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button>}
-      </div>
-    </div>
-    {activePlan.plan.requiresApproval && <Disclosure className="border-t pt-3" summary={<span className="flex items-center gap-2">Approvals {approvedApprovals} of {requiredApprovals}<span className="font-normal text-muted-foreground">· why and who can approve</span></span>}>
-      <div className="pt-3"><PlanApprovalPanel compact record={activePlan} readOnly={planExpired} summary={approvalSummary} error={approvalError} required={requiredApprovals} approved={approvedApprovals} roles={approverRoles} members={approverMembers} owners={approverOwners} workspaceId={workspaceId} onResource={(identity) => onReviewResourceChange(diffId(identity))} /></div>
-    </Disclosure>}
-  </Card.Content></Card>
+        {selectionDirty && <div className="flex shrink-0 gap-2"><Button size="sm" variant="outline" onClick={onResetSelection} disabled={busy}>Reset selection</Button><Button size="sm" onClick={onSaveSelection} loading={pendingAction === "selection"} disabled={blocked || !canDeploy}>Save selection</Button></div>}
+        {activePlan.plan.requiresApproval && <Disclosure className="basis-full" summary={<span className="flex items-center gap-2">Approval details<span className="font-normal text-muted-foreground">· why, who approved and who can approve</span></span>}>
+          <div className="pt-3"><PlanApprovalPanel compact record={activePlan} readOnly={planExpired} summary={approvalSummary} error={approvalError} required={requiredApprovals} approved={approvedApprovals} roles={approverRoles} members={approverMembers} owners={approverOwners} workspaceId={workspaceId} onResource={(identity) => onReviewResourceChange(diffId(identity))} /></div>
+        </Disclosure>}
+      </div>}
+    </Card.Content></Card>
 
   return <>
     {progress}
@@ -387,7 +361,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
           <Alert.Description>These changes have already been executed. This plan is a historical snapshot, not a list of pending changes. Check for changes to compare Git with the current cluster state.</Alert.Description>
           <Alert.Actions><Button size="sm" variant="outline" onClick={() => setExpandedAppliedPlan(expandedAppliedPlan === activePlan.id ? null : activePlan.id)}>{expandedAppliedPlan === activePlan.id ? "Hide applied diff" : "View applied diff"}</Button></Alert.Actions>
         </Alert>}
-        {!nothingToDeploy && (shownTask || operation ? lifecycle : decision)}
+        {!nothingToDeploy && lifecycle}
         {!nothingToDeploy && (!planInactive || expandedExpiredPlan === activePlan.id) && (activePlan.status !== "applied" || expandedAppliedPlan === activePlan.id) && <>
           {activePlan.trigger && <p className="mb-4 break-all text-sm text-muted-foreground">Triggered by {activePlan.trigger.provider} push to <code>{activePlan.trigger.ref}</code> · delivery <code>{activePlan.trigger.deliveryId}</code> · reported <code>{activePlan.trigger.reportedCommit.slice(0, 12)}</code>{activePlan.trigger.reportedCommit !== activePlan.plan.revision ? " · branch advanced before planning" : ""}</p>}
           {activePlan.plan.rollback && <Card as="section" size="sm" className="mb-5"><Card.Content className="text-sm leading-6"><div className="flex items-center gap-2 font-semibold"><HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden="true" className="size-4 text-warning-foreground dark:text-warning" />Rollback target · {activePlan.plan.rollback.kind === "successful_sync" ? "successful deployment" : activePlan.plan.rollback.kind === "pre_operation" ? "state before an interrupted operation" : "Git revision"}</div><p className="mt-1">{activePlan.plan.rollback.revision ? `Resolved commit ${activePlan.plan.rollback.revision.slice(0, 12)}.` : "This checkpoint has no historical successful commit; the application ref will remain paused."}{activePlan.plan.rollback.createdAt ? ` Captured ${new Date(activePlan.plan.rollback.createdAt).toLocaleString()}.` : ""}{activePlan.plan.rollback.operationId ? ` Operation ${activePlan.plan.rollback.operationId.slice(0, 8)}.` : ""} {activePlan.plan.rollback.resourceCount !== undefined ? `${activePlan.plan.rollback.resourceCount} resources in target.` : ""}</p><p className="mt-2 font-medium">Kubernetes resources cannot be changed atomically. This diff may contain creations, updates, and deletions; a failure can leave a visible partial result.</p>{(activePlan.plan.ignored?.length ?? 0) > 0 && <p className="mt-2">{activePlan.plan.ignored?.length} difference{activePlan.plan.ignored?.length === 1 ? " is" : "s are"} limited by the application&apos;s current ignore rules.</p>}</Card.Content></Card>}

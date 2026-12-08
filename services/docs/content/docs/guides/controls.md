@@ -46,11 +46,12 @@ sync with its result. The heading has one highlighted action for the next step:
 **Check for changes** when there is no current plan, or **Review N changes**
 when a current plan has changes. Everything else, including checking for changes
 again, is in the **⋯** menu. On the **Changes** tab, **Check for changes** sits
-next to the plan picker instead. Above a plan's diff, a review card says what
-the plan is waiting for (approvals, or nothing) with the one action that moves
-it on: **Approve plan** for an eligible reviewer, then **Sync application**.
-**Approvals** in the card opens why approval is required, who approved and who
-can approve. **Settings → Source** lists source, renderer, namespaces and sync policy.
+next to the plan picker instead. Above a plan's diff, its lifecycle runs from
+**Plan ready** through **Approval** and **Apply** to **Complete**. The step that
+comes next is highlighted and holds its action: **Approve** in the Approval step
+(with the faces of those who approved), then **Sync application** in the Apply
+step. **Approval details** below it says why approval is required, who approved
+and who can approve. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its
 diff. When a resource is unhealthy because of another one (an Ingress in front

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Flow, type FlowColor } from "@/components/panelui/flow"
 import { Spinner } from "@/components/panelui/spinner"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -18,8 +18,11 @@ const statusLabels: Record<StageStatus, string> = {
   skipped: "Skipped",
 }
 
-const nodeWidth = 184
-const nodeHeight = 56
+const baseWidth = 184
+const baseHeight = 56
+/** Nodes that hold actions (approvers, an Approve or Sync button) get room for a second row. */
+const actionWidth = 212
+const actionHeight = 96
 const columnGap = 32
 const rowGap = 28
 const pad = 12
@@ -81,8 +84,11 @@ function stageCaption(stage: RunStage, now: number) {
  * Read-only backend progress drawn as a flow of stage nodes. The stage being worked on is
  * highlighted and the line leading into it animates. Narrow containers stack the stages.
  */
-export function RunProgressStages({ progress, label, onStagePress, pressable = [] }: { progress: RunProgress; label: string; onStagePress?: (id: string) => void; /** Stages that open details when pressed. */ pressable?: string[] }) {
+export function RunProgressStages({ progress, label, onStagePress, pressable = [], extras = {}, active }: { progress: RunProgress; label: string; onStagePress?: (id: string) => void; /** Stages that open details when pressed. */ pressable?: string[]; /** Content under a stage's title, such as the buttons that complete it. */ extras?: Partial<Record<string, ReactNode>>; /** The stage whose action is the next step: highlighted, never dimmed. */ active?: string }) {
   const { stages } = progress
+  const withActions = stages.some((stage) => extras[stage.id])
+  const nodeWidth = withActions ? actionWidth : baseWidth
+  const nodeHeight = withActions ? actionHeight : baseHeight
   const [now, setNow] = useState(() => Date.now())
   const hasDeadline = stages.some((stage) => stage.expiresAt)
   useEffect(() => {
@@ -125,16 +131,17 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
           position={place(index)}
           draggable={false}
           onPress={onStagePress && pressable.includes(stage.id) ? () => onStagePress(stage.id) : undefined}
-          selected={stage.status === "running" || (onStagePress && pressable.includes(stage.id) && stage.status === "queued")}
+          selected={stage.id === active || stage.status === "running" || (onStagePress && pressable.includes(stage.id) && stage.status === "queued")}
           data-stage-status={stage.status}
           style={{ width: nodeWidth, height: nodeHeight }}
           className={cn(
-            (onStagePress && pressable.includes(stage.id) ? "group cursor-pointer hover:border-primary/50" : "cursor-default active:cursor-default") + " flex items-center gap-2.5 px-2.5 transition-[opacity,box-shadow,border-color] duration-300",
-            (stage.status === "pending" || stage.status === "skipped") && "opacity-60",
+            (onStagePress && pressable.includes(stage.id) ? "group cursor-pointer hover:border-primary/50" : "cursor-default active:cursor-default") + " flex flex-col justify-center gap-2 px-2.5 transition-[opacity,box-shadow,border-color] duration-300",
+            (stage.status === "pending" || stage.status === "skipped") && stage.id !== active && "opacity-60",
             (stage.status === "failed" || stage.status === "cancelled" || deadlineState(stage) === "over") && "border-destructive/50",
             stage.status === "running" && "border-primary/50 shadow-md motion-safe:animate-pulse"
           )}
         >
+          <div className="flex min-w-0 items-center gap-2.5">
           <StageIcon status={stage.status} deadline={deadlineState(stage)} />
           <div className="min-w-0">
             <Flow.NodeTitle className="whitespace-nowrap text-sm">{stage.title}</Flow.NodeTitle>
@@ -143,6 +150,8 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
               <span className="hidden font-medium text-primary group-hover:inline group-focus-visible:inline">{stage.id === "approval" && stage.status === "queued" ? "Click to approve" : "Click for details"}</span>
             </> : stageCaption(stage, now)}</Flow.NodeDescription>
           </div>
+          </div>
+          {extras[stage.id] && <div className="flex min-w-0 items-center pl-[42px]">{extras[stage.id]}</div>}
         </Flow.Node>)}
         {stages.slice(1).map((stage, index) => <Flow.Edge
           key={stage.id}

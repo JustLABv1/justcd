@@ -827,6 +827,14 @@ export type Digest = {
 }
 
 /** One finished sync or rollback run in the rollout history (`/applications/{id}/deployments`). */
+/** One resource's result in a sync or rollback run. */
+export type ResourceResult = NonNullable<NonNullable<Operation["progress"]>["resources"]>[number]
+/** What one rollout-history entry deployed; diffs come from its plan. */
+export type DeploymentDetail = {
+  changes: { kind: "create" | "update" | "delete"; identity: Identity; changedPaths?: string[]; takeover?: boolean }[]
+  resources: ResourceResult[]
+}
+
 export type Deployment = {
   operationId: string
   planId?: string

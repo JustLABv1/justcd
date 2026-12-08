@@ -4,23 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/justlab/justcd/services/backend/internal/core"
 )
 
 // Deployment is one finished sync or rollback run, as a rollout history entry:
 // the revision it deployed, what it changed and how it can be restored.
 type Deployment struct {
-	OperationID string     `json:"operationId"`
-	PlanID      string     `json:"planId,omitempty"`
-	Type        string     `json:"type"`
-	Status      string     `json:"status"`
-	Message     string     `json:"message"`
-	ActorID     string     `json:"actorId,omitempty"`
+	OperationID string `json:"operationId"`
+	PlanID      string `json:"planId,omitempty"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Message     string `json:"message"`
+	ActorID     string `json:"actorId,omitempty"`
 	// ActorName is the display name or email of the actor, also for people outside the workspace.
-	ActorName string `json:"actorName,omitempty"`
-	Revision    string     `json:"revision,omitempty"`
-	StartedAt   time.Time  `json:"startedAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
-	ErrorCode   string     `json:"errorCode,omitempty"`
+	ActorName  string     `json:"actorName,omitempty"`
+	Revision   string     `json:"revision,omitempty"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	ErrorCode  string     `json:"errorCode,omitempty"`
 	// Creates, Updates and Deletes count the reviewed changes the run applied.
 	Creates int `json:"creates"`
 	Updates int `json:"updates"`
@@ -113,4 +115,40 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
 		out = append(out, item)
 	}
 	return out, total, rows.Err()
+}
+
+// DeploymentChange is one resource change a run applied, without its manifests:
+// the diff stays with the plan.
+type DeploymentChange struct {
+	Kind         string        `json:"kind"`
+	Identity     core.Identity `json:"identity"`
+	ChangedPaths []string      `json:"changedPaths,omitempty"`
+	Takeover     bool          `json:"takeover,omitempty"`
+}
+
+// DeploymentDetail is what one finished run rolled out: the reviewed changes and
+// each resource's result.
+type DeploymentDetail struct {
+	Changes   []DeploymentChange `json:"changes"`
+	Resources []ResourceProgress `json:"resources"`
+}
+
+// DeploymentDetailByOperation returns the changes and resource results of one
+// finished sync or rollback run of the application. sql.ErrNoRows when it is not one.
+func (s *Store) DeploymentDetailByOperation(ctx context.Context, applicationID, operationID string) (DeploymentDetail, error) {
+	var changes, progress []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(p.changes,'[]'::jsonb),o.progress FROM operations o LEFT JOIN plans p ON p.id=o.plan_id
+ WHERE o.id=$1 AND o.application_id=$2 AND o.operation_type IN ('sync','rollback') AND o.status IN ('succeeded','failed','cancelled')`, operationID, applicationID).Scan(&changes, &progress)
+	if err != nil {
+		return DeploymentDetail{}, err
+	}
+	detail := DeploymentDetail{Changes: make([]DeploymentChange, 0), Resources: make([]ResourceProgress, 0)}
+	if err := json.Unmarshal(changes, &detail.Changes); err != nil {
+		return DeploymentDetail{}, err
+	}
+	var parsed OperationProgress
+	if len(progress) > 0 && json.Unmarshal(progress, &parsed) == nil && parsed.Resources != nil {
+		detail.Resources = parsed.Resources
+	}
+	return detail, nil
 }

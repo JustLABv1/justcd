@@ -8,6 +8,7 @@ import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
 import { Combobox } from "@/components/panelui/combobox"
+import { DeploymentSheet } from "@/components/application/deployment-sheet"
 import { Pagination } from "@/components/panelui/pagination"
 import { Table } from "@/components/panelui/table"
 import { Section } from "@/components/section"
@@ -62,6 +63,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
   const [rollingBack, setRollingBack] = useState<string | null>(null)
   const [revisionOpen, setRevisionOpen] = useState(false)
   const [revision, setRevision] = useState("")
+  const [inspected, setInspected] = useState<Deployment | null>(null)
   // Refetch when a run finishes, not on every poll.
   const finished = operations.filter((operation) => operation.type !== "resource_action" && !["queued", "running"].includes(operation.status)).slice(0, 3).map((operation) => `${operation.id}:${operation.status}`).join(",")
   const key = JSON.stringify([application.id, page, finished, retry])
@@ -85,7 +87,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
     try { return await onCreateRollbackPlan(target) } finally { setRollingBack(null) }
   }
 
-  return <Section surface title="Rollout history" description="Each finished deployment with the revision it rolled out. Rolling back creates a plan to review; nothing changes until it is applied."
+  return <Section surface title="Rollout history" description="Each finished deployment with the revision it rolled out; select a revision to see its resources and diff. Rolling back creates a plan to review; nothing changes until it is applied."
     action={canApprove && <Button size="sm" variant="outline" disabled={blocked} onClick={() => setRevisionOpen(true)}>Roll back to revision…</Button>}>
     {error ? <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Rollout history could not be loaded</Alert.Title><Alert.Description>{errorMessage(error)}</Alert.Description><Alert.Actions><Button variant="outline" size="sm" onClick={() => { setError(null); setRetry((value) => value + 1) }}>Retry</Button></Alert.Actions></Alert>
       : loading ? <SectionLoading label="Loading rollout history" />
@@ -100,13 +102,14 @@ export function RolloutHistory({ application, operations, plans, members, canDep
             const canRetry = canDeploy && !application.decommissioning && item.operationId === latestFailedSync
             const label = `${item.type === "rollback" ? "rollback" : "deployment"} of ${item.revision?.slice(0, 7) ?? "unknown revision"} from ${new Date(item.startedAt).toLocaleString()}`
             const more: ActionItem[] = [
+              { label: "Show deployed resources", onSelect: () => setInspected(item) },
               ...(item.planId && plans.some((plan) => plan.id === item.planId) ? [{ label: "View plan", onSelect: () => onViewPlan(item.planId!) }] : []),
               ...(canApprove && restore ? [{ label: "Restore state before this run", disabled: blocked, onSelect: () => void rollback(item.operationId, { kind: "pre_operation", id: restore }) }] : []),
             ]
             return <Table.Row key={item.operationId}>
               <Table.Cell className="min-w-44 whitespace-normal">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-sm font-medium" title={item.revision}>{item.revision ? item.revision.slice(0, 7) : "–"}</span>
+                  <Button variant="link" size="sm" className="h-auto p-0 font-mono text-sm font-medium" title={`${item.revision ?? ""} · show what this run deployed`} aria-label={`Show what the ${label} deployed`} onClick={() => setInspected(item)}>{item.revision ? item.revision.slice(0, 7) : "–"}</Button>
                   {current && <Badge variant="info" size="sm">Current</Badge>}
                   {item.type === "rollback" && <Badge variant="secondary" size="sm">Rollback{item.rollbackRevision ? ` to ${item.rollbackRevision.slice(0, 7)}` : ""}</Badge>}
                 </div>
@@ -130,6 +133,7 @@ export function RolloutHistory({ application, operations, plans, members, canDep
     {history && history.total > pageSize && <Pagination aria-label="Rollout history pagination" count={Math.ceil(history.total / pageSize)} page={page + 1} onPageChange={(next) => setPage(next - 1)}>
       <Pagination.Status page={page + 1} pageSize={pageSize} total={history.total} />
     </Pagination>}
+    <DeploymentSheet applicationId={application.id} deployment={inspected} startedBy={inspected ? startedBy(inspected, members) : ""} onOpenChange={(open) => { if (!open) setInspected(null) }} />
     <AppDialog open={revisionOpen} onOpenChange={setRevisionOpen} busy={pendingAction === "rollback-plan"} title="Roll back to a Git revision" description="JustCD resolves the revision, renders it, and shows a create/update/delete diff for owner approval. Nothing changes until you apply the plan.">
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={async (event) => { event.preventDefault(); if (!revision.trim()) return; if (await rollback("custom", { kind: "git_revision", revision: revision.trim() })) { setRevision(""); setRevisionOpen(false) } }}>
         <FormField label="Git revision" htmlFor="rollout-git-revision">

@@ -56,8 +56,12 @@ rollback with its revision, change counts, who started it and how long it took.
 The deployment the cluster runs now is marked **Current**. **Rollback** on an
 earlier successful deployment creates a reviewed rollback plan; failed runs offer
 **Retry** and, under the row menu, a restore of the state before the run.
-**Roll back to revision…** accepts any branch, tag or commit. The data is
-available from `GET /api/v1/applications/{applicationID}/deployments`.
+**Roll back to revision…** accepts any branch, tag or commit. Select a revision
+to see what that run deployed: every resource it created, updated or deleted, the
+changed fields, each resource's result (attempts and the Kubernetes error when it
+failed) and the reviewed diff. The data is available from
+`GET /api/v1/applications/{applicationID}/deployments` and, for one run,
+`GET /api/v1/applications/{applicationID}/deployments/{operationID}`.
 
 The **Resources** view offers actions for namespaced managed resources: rescale
 Deployments and StatefulSets (including zero replicas), redeploy Deployments,

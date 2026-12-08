@@ -1171,6 +1171,13 @@ paths:
       description: Each entry carries the deployed revision, change counts, the actor, and the rollback target or pre-run checkpoint that restores it. Supports limit (1–100, default 20) and offset.
       responses:
         '200': { description: Items, total and hasMore }
+  /applications/{applicationID}/deployments/{operationID}:
+    get:
+      summary: What one finished sync or rollback run deployed
+      description: The resources the run created, updated or deleted, with changed field paths, and each resource's result (status, attempts, Kubernetes failure detail). Manifest diffs are available from the run's plan.
+      responses:
+        '200': { description: Changes and resources }
+        '404': { description: Not a finished sync or rollback run of this application }
   /applications/{applicationID}/rollback-targets:
     get:
       summary: List recorded successful deployments and failed-operation checkpoints

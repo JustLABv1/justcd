@@ -74,6 +74,27 @@ func TestIntegrationApplicationDeploymentHistory(t *testing.T) {
 	} else if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || len(response.Items) != 1 || !response.HasMore {
 		t.Fatalf("paged history: %v %#v", err, response)
 	}
+	detail := func(operationID string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetPathValue("applicationID", "rollout-app")
+		r.SetPathValue("operationID", operationID)
+		r = r.WithContext(context.WithValue(ctx, userContextKey, store.User{ID: "rollout-viewer"}))
+		w := httptest.NewRecorder()
+		server.getDeployment(w, r)
+		return w
+	}
+	if w := detail("rollout-op-1"); w.Code != http.StatusOK {
+		t.Fatalf("detail: %d %s", w.Code, w.Body.String())
+	} else {
+		var body store.DeploymentDetail
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Changes) != 3 || body.Changes[2].Kind != "update" || body.Resources == nil {
+			t.Fatalf("detail body: %v %s", err, w.Body.String())
+		}
+	}
+	// A running operation is not a deployment yet.
+	if w := detail("rollout-op-3"); w.Code != http.StatusNotFound {
+		t.Fatalf("running detail: %d", w.Code)
+	}
 	for _, query := range []string{"limit=0", "limit=101", "offset=-1"} {
 		if w := request(query); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s: %d", query, w.Code)

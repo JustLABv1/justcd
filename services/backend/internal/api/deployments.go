@@ -133,3 +133,26 @@ func (s *Server) syncResource(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "queued", "operation": operation, "plan": toPlanView(record)})
 }
+
+// getDeployment is what one rollout-history entry deployed: the resources it
+// created, updated or deleted and each resource's result. Diffs come from the plan.
+func (s *Server) getDeployment(w http.ResponseWriter, r *http.Request) {
+	app, err := s.Store.ApplicationByID(r.Context(), r.PathValue("applicationID"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, "viewer") {
+		return
+	}
+	detail, err := s.Store.DeploymentDetailByOperation(r.Context(), app.ID, r.PathValue("operationID"))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	}
+	if err != nil {
+		writeStoreError(w, "could not load deployment")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}

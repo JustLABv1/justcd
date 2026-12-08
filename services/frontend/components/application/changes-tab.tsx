@@ -300,7 +300,24 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const approverName = (approval: { displayName: string; email: string }) => approval.displayName || approval.email || "Former member"
   const approvedByText = approvedBy.length > 2 ? `${approvedBy.slice(0, 2).map(approverName).join(", ")} and ${approvedBy.length - 2} more` : approvedBy.map(approverName).join(" and ")
   const operationActive = operation?.status === "queued" || operation?.status === "running"
+  // Where the plan stands in the whole delivery, so the card also says what comes after this step.
+  const steps: { label: string; state: "done" | "current" | "next" }[] = activePlan ? [
+    { label: "Plan", state: "done" },
+    ...(activePlan.plan.requiresApproval ? [{ label: `Approval ${approvedApprovals}/${requiredApprovals}`, state: waitingForApproval ? "current" as const : "done" as const }] : []),
+    { label: activePlan.plan.decommission ? "Delete" : "Sync", state: waitingForApproval || selectionDirty ? "next" : "current" },
+    { label: "Healthy", state: "next" },
+  ] : []
   const decision = activePlan && planActionable && !operationActive && <Card as="section" size="sm" aria-label="Plan review" className="min-w-0"><Card.Content className="space-y-3">
+    <ol aria-label="Delivery steps" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      {steps.map((step, index) => <li key={step.label} className="flex items-center gap-2">
+        {index > 0 && <span aria-hidden="true" className="h-px w-6 bg-border" />}
+        <span className={`inline-flex items-center gap-1.5 ${step.state === "current" ? "font-medium text-foreground" : "text-muted-foreground"}`} aria-current={step.state === "current" ? "step" : undefined}>
+          {step.state === "done" ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} aria-hidden="true" className="size-3.5 text-success-foreground dark:text-success" />
+            : <span aria-hidden="true" className={`size-2 rounded-full ${step.state === "current" ? "bg-primary ring-4 ring-primary/20" : "border border-muted-foreground/50"}`} />}
+          {step.label}<span className="sr-only">{step.state === "done" ? ", done" : step.state === "current" ? ", current step" : ", not started"}</span>
+        </span>
+      </li>)}
+    </ol>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1">
         <h3 className="text-sm font-semibold">{selectionDirty ? "Selection changed"

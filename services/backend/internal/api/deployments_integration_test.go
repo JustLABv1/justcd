@@ -66,7 +66,7 @@ func TestIntegrationApplicationDeploymentHistory(t *testing.T) {
 	if failed.OperationID != "rollout-op-2" || failed.Status != "failed" || failed.CheckpointID != "rollout-snap-2" || failed.RollbackTargetID != "" || failed.Deletes != 1 || failed.Revision != "bbbbbbb" {
 		t.Fatalf("failed run: %#v", failed)
 	}
-	if succeeded.OperationID != "rollout-op-1" || succeeded.RollbackTargetID != "rollout-snap-1" || succeeded.CheckpointID != "" || succeeded.Creates != 2 || succeeded.Updates != 1 || succeeded.ResourceCount != 3 || succeeded.ActorID != "rollout-viewer" {
+	if succeeded.OperationID != "rollout-op-1" || succeeded.RollbackTargetID != "rollout-snap-1" || succeeded.CheckpointID != "" || succeeded.Creates != 2 || succeeded.Updates != 1 || succeeded.ResourceCount != 3 || succeeded.ActorID != "rollout-viewer" || succeeded.ActorName != "rollout@example.invalid" {
 		t.Fatalf("successful run: %#v", succeeded)
 	}
 	if w := request("limit=1"); w.Code != http.StatusOK {

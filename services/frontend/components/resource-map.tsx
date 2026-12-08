@@ -76,6 +76,9 @@ function healthTone(node: TopologyNode) {
   if (node.readiness === "Unknown") return "font-medium text-warning-foreground dark:text-warning"
   return "text-muted-foreground"
 }
+/** Health assessments may omit the cluster; within one application the object identity is enough. */
+const objectKey = (identity: Identity) => [identity.apiVersion, identity.kind, identity.namespace, identity.name].join("\u0000")
+
 function fallback(plan: PlanRecord | null, inventory: ManagedResource[]): ResourceTopology {
   const nodes = new Map<string, TopologyNode>()
   for (const identity of plan?.resources ?? []) nodes.set(identityKey(identity), { id: identityKey(identity), identity, source: "desired" })
@@ -191,7 +194,11 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const warnings = [notice, ...graph.warnings].filter((item): item is string => Boolean(item) && !item.startsWith("No managed workloads"))
   const nothingObserved = !graph.nodes.some(observed)
   const notices = [...warnings, ...(nothingObserved && graph.nodes.length > 0 ? ["Not observed in the cluster yet. Showing desired state from Git; deploy or adopt existing resources to see live health."] : [])]
-  const attention = graph.nodes.filter((node) => isConflict(node) || stateFor(node) === "failed" || toneFor(node).includes("text-destructive"))
+  // Same source as the application's health and "Needs attention": resources with a problem of their own
+  // (the health assessment, a failed sync result, an ownership conflict), not every node that is red
+  // because something it routes to is down.
+  const assessed = useMemo(() => new Set((application.healthCondition?.resources ?? []).filter((item) => item.status !== "Healthy").map((item) => objectKey(item.identity))), [application.healthCondition])
+  const attention = graph.nodes.filter((node) => isConflict(node) || stateFor(node) === "failed" || assessed.has(objectKey(node.identity)))
   const selected = graph.nodes.find((node) => node.id === selectedId)
   const selectedManagedResource = selected && inventory.find((resource) => identityKey(resource.identity) === identityKey(selected.identity))
   const related = useMemo(() => selectedId ? relatedNodes(graph, selectedId) : new Set<string>(), [graph, selectedId])

@@ -15,6 +15,8 @@ type Deployment struct {
 	Status      string     `json:"status"`
 	Message     string     `json:"message"`
 	ActorID     string     `json:"actorId,omitempty"`
+	// ActorName is the display name or email of the actor, also for people outside the workspace.
+	ActorName string `json:"actorName,omitempty"`
 	Revision    string     `json:"revision,omitempty"`
 	StartedAt   time.Time  `json:"startedAt"`
 	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
@@ -45,8 +47,10 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
 	rows, err := s.DB.QueryContext(ctx, `SELECT o.id,COALESCE(o.plan_id,''),o.operation_type,o.status,o.message,COALESCE(o.actor_id,''),o.started_at,o.finished_at,o.error_code,o.progress,
  COALESCE(p.revision,''),COALESCE(p.changes,'[]'::jsonb),p.rollback_target,p.trigger_info,
  COALESCE(s.id,''),COALESCE(s.resource_count,0),COALESCE(s.revision,''),
- CASE WHEN o.status='failed' THEN COALESCE(o.rollback_checkpoint_id,'') ELSE '' END
+ CASE WHEN o.status='failed' THEN COALESCE(o.rollback_checkpoint_id,'') ELSE '' END,
+ COALESCE(NULLIF(u.display_name,''),u.email,'')
  FROM operations o
+ LEFT JOIN users u ON u.id=o.actor_id
  LEFT JOIN plans p ON p.id=o.plan_id
  LEFT JOIN LATERAL (SELECT id,resource_count,revision FROM rollback_snapshots WHERE operation_id=o.id AND kind='successful_sync' ORDER BY created_at DESC LIMIT 1) s ON o.status='succeeded'
  WHERE o.application_id=$1 AND o.operation_type IN ('sync','rollback') AND o.status IN ('succeeded','failed','cancelled')
@@ -61,7 +65,7 @@ func (s *Store) ListDeployments(ctx context.Context, applicationID string, limit
 		var progress, changes, rollbackTarget, trigger []byte
 		var snapshotRevision string
 		if err := rows.Scan(&item.OperationID, &item.PlanID, &item.Type, &item.Status, &item.Message, &item.ActorID, &item.StartedAt, &item.FinishedAt, &item.ErrorCode, &progress,
-			&item.Revision, &changes, &rollbackTarget, &trigger, &item.RollbackTargetID, &item.ResourceCount, &snapshotRevision, &item.CheckpointID); err != nil {
+			&item.Revision, &changes, &rollbackTarget, &trigger, &item.RollbackTargetID, &item.ResourceCount, &snapshotRevision, &item.CheckpointID, &item.ActorName); err != nil {
 			return nil, 0, err
 		}
 		if item.Revision == "" {

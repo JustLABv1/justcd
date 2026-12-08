@@ -22,7 +22,7 @@ const pageSize = 10
 function startedBy(deployment: Deployment, members: WorkspaceMember[]) {
   if (deployment.trigger) return `${deployment.trigger.provider} push`
   const member = deployment.actorId ? members.find((item) => item.id === deployment.actorId) : undefined
-  return member ? member.displayName || member.email : deployment.actorId ? "Workspace member" : "Auto-sync"
+  return member ? member.displayName || member.email : deployment.actorName || (deployment.actorId ? "Workspace member" : "Auto-sync")
 }
 
 function ChangeCounts({ deployment }: { deployment: Deployment }) {

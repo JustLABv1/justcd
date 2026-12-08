@@ -834,6 +834,8 @@ export type Deployment = {
   status: "succeeded" | "failed" | "cancelled"
   message: string
   actorId?: string
+  /** Display name or email, also for actors outside the workspace. */
+  actorName?: string
   revision?: string
   startedAt: string
   finishedAt?: string

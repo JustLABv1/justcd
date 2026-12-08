@@ -767,7 +767,7 @@ raises the application's `unhealthy` notification.
 `onFailure: prepare-rollback` additionally builds the normal reviewed rollback
 plan to the previous successful deployment. JustCD never applies it by itself:
 rollbacks always require owner approval, and a failing health check does not
-bypass that. The plan expires after 15 minutes; rebuild it from the Activity tab
+bypass that. The plan expires after 15 minutes; rebuild it from the History tab
 if needed. Gates are Git-managed and appear on the application overview.
 Read them with `GET /api/v1/applications/{id}/health-gate`.
 

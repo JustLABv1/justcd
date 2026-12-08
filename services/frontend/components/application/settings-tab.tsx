@@ -5,6 +5,10 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
 import { ApplicationNotificationSettings } from "@/components/application-notification-settings"
 import { ApplicationOwnerSettings } from "@/components/application-owner-settings"
+import { ProfileVersionNotice } from "@/components/applications/profile-version-notice"
+import { EnvironmentSummary } from "@/components/application/environment-summary"
+import { HealthGateSummary } from "@/components/application/health-gate-summary"
+import { Disclosure } from "@/components/ui/collapsible"
 import { useState, type ReactNode } from "react"
 import { RowActions } from "@/components/action-menu"
 import type { IgnorePrefill, NewIgnore } from "@/components/application/helpers"
@@ -67,11 +71,17 @@ function RenderSettings({ application, kustomization, kustomizationError, canApp
 
 const rendererLabels: Record<string, string> = { yaml: "YAML", kustomize: "Kustomize", helm: "Helm" }
 
-/** Where the application's manifests come from. Read-only; editing goes through "Edit application". */
-function SourceSettings({ application, canApprove }: { application: Application; canApprove: boolean }) {
+const syncPolicyLabels: Record<string, string> = { auto: "Auto", "auto-safe": "Auto-safe", manual: "Manual" }
+
+/**
+ * Where the application comes from, where it goes and how it is synced: the one place
+ * for its definition. Read-only; editing goes through "Edit application".
+ */
+function SourceSettings({ application, canApprove, canUpgradeProfile, onOpenHistory }: { application: Application; canApprove: boolean; canUpgradeProfile: boolean; onOpenHistory: () => void }) {
   const overlays = Object.entries(application.namespaceManifestPaths ?? {})
   const mono = "font-mono text-xs break-all"
-  return <SettingsPanel title="Source" description="Where JustCD reads this application's manifests." action={<>
+  const namespaces = application.namespaces.map((binding) => binding.namespace)
+  return <SettingsPanel title="Source" description="Where JustCD reads this application's manifests, where it deploys them and how it syncs." action={<>
     {application.applicationGroupId && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/application-groups/${application.applicationGroupId}`} />}>Open deployment group</Button>}
     {canApprove && !application.repositoryConfigurationId && !application.decommissioning && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/applications/${application.id}/edit`} />}>Edit application</Button>}
   </>}>
@@ -83,13 +93,28 @@ function SourceSettings({ application, canApprove }: { application: Application;
       <SettingsRow label="Renderer" value={rendererLabels[application.renderer] ?? application.renderer} />
       {application.renderer === "kustomize" && <SettingsRow label="Cluster overlay path" value={<span className={mono}>{application.targetManifestPath || "Shared path"}</span>} />}
       {overlays.length > 0 && <SettingsRow label="Namespace overlays" value={<ul className="space-y-1">{overlays.map(([namespace, path]) => <li key={namespace} className={mono}>{namespace}: {path}</li>)}</ul>} />}
+      {application.renderer === "helm" && application.helmReleaseName && <SettingsRow label="Helm release" value={application.helmReleaseName} />}
       <SettingsRow label="Cluster" value={application.clusterName || application.clusterId} />
+      <SettingsRow label={namespaces.length === 1 ? "Namespace" : "Namespaces"} value={<span className="break-all">{namespaces.join(", ") || "none"}</span>} />
+      <SettingsRow label="Sync policy" value={<>{syncPolicyLabels[application.syncPolicy] ?? application.syncPolicy}{application.autoSyncPaused && <span className="text-muted-foreground"> · paused</span>}</>} />
+      <SettingsRow label="Retry" value={application.retryPolicy.enabled ? `Up to ${application.retryPolicy.maxAttempts} attempts` : "Off"} />
       <SettingsRow label="Poll interval" value={`${application.pollSeconds} seconds`} />
+      {application.repositoryConfigurationId && <SettingsRow label="Managed by" value={`Git${application.configurationCommit ? ` · ${application.configurationCommit.slice(0, 7)}` : ""}`} />}
+      <SettingsRow label="Created" value={new Date(application.createdAt).toLocaleString()} />
     </SettingsGroup>
+    {application.publishingProfile && <div className="mt-5"><ProfileVersionNotice application={application} canUpgrade={canUpgradeProfile} compact /></div>}
+    {application.repositoryConfigurationId && <div className="mt-5 space-y-5">
+      <HealthGateSummary applicationId={application.id} onOpenActivity={onOpenHistory} />
+      <EnvironmentSummary applicationId={application.id} />
+      <Disclosure summary="Application definition">
+        <p className="text-sm break-all text-muted-foreground">{application.configurationPath}</p>
+        <Button variant="outline" size="sm" className="mt-2" nativeButton={false} render={<Link href={`/workspaces/${application.workspaceId}/connections/git-sources`} />}>Repository discovery settings</Button>
+      </Disclosure>
+    </div>}
   </SettingsPanel>
 }
 
-export function SettingsTab({ application, kustomization, kustomizationError, canApprove, busy, hasPendingOperation, pendingAction, rulesLoading, ignoreRules, ignoreSelectors, managedResourceCount, deletionApprovalCount, prefill, onSaveRenderSettings, onAddIgnore, onRemoveRule, onRemoveSelector, onDeleteApplication, onCancelDecommission, onOwnersChanged, schedule, section, onSectionChange }: {
+export function SettingsTab({ application, kustomization, kustomizationError, canApprove, busy, hasPendingOperation, pendingAction, rulesLoading, ignoreRules, ignoreSelectors, managedResourceCount, deletionApprovalCount, prefill, onSaveRenderSettings, onAddIgnore, onRemoveRule, onRemoveSelector, onDeleteApplication, onCancelDecommission, onOwnersChanged, schedule, section, onSectionChange, canUpgradeProfile = false, onOpenHistory = () => {} }: {
   application: Application
   kustomization: { namespace: string; commit: string } | null
   kustomizationError: unknown | null
@@ -117,6 +142,9 @@ export function SettingsTab({ application, kustomization, kustomizationError, ca
   /** The open settings section; empty selects the first. */
   section: string
   onSectionChange: (section: string) => void
+  /** Deployers may upgrade the publishing profile version. */
+  canUpgradeProfile?: boolean
+  onOpenHistory?: () => void
 }) {
   const [ignoreMode, setIgnoreMode] = useState<string>(prefill?.mode ?? "kind")
   const [ignoreVersion, setIgnoreVersion] = useState(prefill?.version ?? "")
@@ -157,7 +185,7 @@ export function SettingsTab({ application, kustomization, kustomizationError, ca
   }
 
   const sections: { id: string; label: string; node: ReactNode }[] = [
-    { id: "source", label: "Source", node: <SourceSettings application={application} canApprove={canApprove} /> },
+    { id: "source", label: "Source", node: <SourceSettings application={application} canApprove={canApprove} canUpgradeProfile={canUpgradeProfile} onOpenHistory={onOpenHistory} /> },
     { id: "owners", label: "Owners", node: <ApplicationOwnerSettings key={application.id} applicationId={application.id} workspaceId={application.workspaceId} onChanged={onOwnersChanged} /> },
     ...(application.renderer === "kustomize" ? [{ id: "render", label: "Render settings", node: <RenderSettings application={application} kustomization={kustomization} kustomizationError={kustomizationError} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} saving={pendingAction === "render-settings"} onSave={onSaveRenderSettings} /> }] : []),
     { id: "exclusions", label: "Ignored resources", node: <ExclusionList application={application} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} loading={rulesLoading} ignoreRules={ignoreRules} ignoreSelectors={ignoreSelectors} onAdd={() => setAddOpen(true)} onRemoveRule={onRemoveRule} onRemoveSelector={onRemoveSelector} /> },

@@ -32,7 +32,7 @@ const buildStates: Record<string, { state: StepState; detail: string; short?: st
   build_canceling: { state: "failed", detail: "The pipeline was canceled." },
 }
 
-function steps(p: Publication): Step[] {
+function steps(p: Publication, deployedRevision?: string): Step[] {
   const status = p.completionStatus ?? ""
   const completed = status === "completed"
   const build = buildStates[status]
@@ -81,13 +81,20 @@ function steps(p: Publication): Step[] {
           : "JustCD commits it after verifying the build",
       state: completed ? "done" : retrying ? "failed" : "waiting",
     },
-    {
-      label: "Review and apply",
-      detail: completed
-        ? "Calculate a plan and apply it to deploy"
-        : "Available after the manifest is committed",
-      state: completed ? "active" : "waiting",
-    },
+    completed && deployedRevision
+      ? {
+          label: "Review and apply",
+          detail: `Deployed: the cluster runs commit ${deployedRevision.slice(0, 7)}`,
+          short: `Deployed ${deployedRevision.slice(0, 7)}`,
+          state: "done",
+        }
+      : {
+          label: "Review and apply",
+          detail: completed
+            ? "Calculate a plan and apply it to deploy"
+            : "Available after the manifest is committed",
+          state: completed ? "active" : "waiting",
+        },
   ]
 }
 
@@ -155,10 +162,13 @@ export function usePublication(applicationId: string | undefined) {
 export function PublishingProgress({
   publication,
   failed,
+  deployedRevision,
   onReview,
 }: {
   publication: Publication | null
   failed: boolean
+  /** The commit the cluster runs when Git and the cluster match; the last step is then done. */
+  deployedRevision?: string
   onReview: () => void
 }) {
   if (!publication)
@@ -177,7 +187,7 @@ export function PublishingProgress({
       </p>
     )
 
-  const list = steps(publication)
+  const list = steps(publication, deployedRevision)
   const reviewable = list.some((step) => step.label === "Review and apply" && step.state === "active")
   return (
     <Card size="sm" aria-label="Publishing progress">

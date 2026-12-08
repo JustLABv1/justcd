@@ -102,3 +102,21 @@ func TestPlanViewPreservesReviewedStatefulSetRecreation(t *testing.T) {
 		t.Fatalf("review omitted destructive operation evidence: %+v", got)
 	}
 }
+
+func TestRedactManifestKeepsReferencesAndFlags(t *testing.T) {
+	manifest := json.RawMessage(`{"kind":"Deployment","spec":{"template":{"spec":{"automountServiceAccountToken":false,"imagePullSecrets":[{"name":"registry"}],
+ "volumes":[{"name":"creds","secret":{"secretName":"db-creds","defaultMode":420}},{"name":"tok","projected":{"sources":[{"serviceAccountToken":{"audience":"vault","path":"token"}}]}}],
+ "containers":[{"name":"app","env":[{"name":"DB_PASSWORD","value":"hunter2"},{"name":"MODE","value":"prod"},{"name":"API_TOKEN","valueFrom":{"secretKeyRef":{"name":"api","key":"token"}}}],"args":["--token","x"]}]}}},
+ "clientSecret":"plain","secretConfig":{"value":"nested-plain"},"apiSecret":{"key":"key-material"}}`)
+	redacted := string(redactManifest(manifest))
+	for _, visible := range []string{`"automountServiceAccountToken":false`, `"registry"`, `"db-creds"`, `"audience":"vault"`, `"MODE"`, `"prod"`, `"secretKeyRef":{"key":"token","name":"api"}`} {
+		if !strings.Contains(redacted, visible) {
+			t.Errorf("%s should stay visible: %s", visible, redacted)
+		}
+	}
+	for _, secret := range []string{"hunter2", "plain", "nested-plain", "key-material"} {
+		if strings.Contains(redacted, `"`+secret+`"`) {
+			t.Errorf("%s leaked: %s", secret, redacted)
+		}
+	}
+}

@@ -630,6 +630,8 @@ export type Operation = {
   applicationId: string
   planId?: string
   actorId?: string
+  /** The actor's name, also for people outside the workspace. */
+  actorName?: string
   type?: "sync" | "rollback" | "resource_action"
   rollbackCheckpointId?: string
   status: string
@@ -825,3 +827,66 @@ export type Digest = {
   model?: string
   generatedAt?: string
 }
+
+/** One finished sync or rollback run in the rollout history (`/applications/{id}/deployments`). */
+/** One resource's result in a sync or rollback run. */
+export type ResourceResult = NonNullable<NonNullable<Operation["progress"]>["resources"]>[number]
+/** What one rollout-history entry deployed; diffs come from its plan. */
+export type DeploymentDetail = {
+  changes: { kind: "create" | "update" | "delete"; identity: Identity; changedPaths?: string[]; takeover?: boolean }[]
+  resources: ResourceResult[]
+}
+
+/** Whether a successful run landed: the application became healthy afterwards. */
+export type RolloutVerification = {
+  status: "healthy" | "unhealthy" | "progressing" | "verifying" | "superseded" | "unknown"
+  /** "gate" for a declared health gate, "observed" for the recorded health history. */
+  source: "gate" | "observed"
+  reason?: string
+  message?: string
+  at?: string
+  resources?: ResourceHealthAssessment[]
+}
+
+export type Deployment = {
+  operationId: string
+  planId?: string
+  type: "sync" | "rollback"
+  status: "succeeded" | "failed" | "cancelled"
+  message: string
+  actorId?: string
+  /** Display name or email, also for actors outside the workspace. */
+  actorName?: string
+  revision?: string
+  startedAt: string
+  finishedAt?: string
+  errorCode?: string
+  creates: number
+  updates: number
+  deletes: number
+  resourceCount: number
+  /** Restores the state this run produced (successful runs). */
+  rollbackTargetId?: string
+  /** Restores the state before this run (failed runs with a checkpoint). */
+  checkpointId?: string
+  rollbackRevision?: string
+  trigger?: { provider: string; ref: string; reportedCommit: string }
+  failedResources: number
+  verification?: RolloutVerification
+}
+
+/** Result of `POST /applications/{id}/resource-sync`. */
+export type ResourceSyncResult = { status: "queued" | "review_required" | "up_to_date"; operation?: Operation; plan?: PlanRecord }
+
+/** One live Kubernetes event about a resource or something it created. */
+export type ResourceEvent = {
+  type: "Normal" | "Warning" | string
+  reason: string
+  message: string
+  count: number
+  firstSeen?: string
+  lastSeen?: string
+  source?: string
+  object: Identity
+}
+export type ResourceEvents = { events: ResourceEvent[]; truncated?: boolean }

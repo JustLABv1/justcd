@@ -106,4 +106,4 @@ export function attentionTab(app: Pick<Application, "configurationMissing" | "de
 }
 
 /** Button label for a link to an application tab, named after what the reader does there. */
-export const tabActionLabel: Record<string, string> = { topology: "View resources", changes: "Review changes", activity: "View activity", settings: "Open settings", overview: "Open application" }
+export const tabActionLabel: Record<string, string> = { topology: "View resources", changes: "Review changes", activity: "View history", settings: "Open settings", overview: "Open application" }

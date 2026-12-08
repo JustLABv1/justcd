@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Badge } from "@/components/panelui/badge"
 import { Flow } from "@/components/panelui/flow"
@@ -32,7 +33,7 @@ type Props = {
 }
 
 const NODE_W = 256
-const NODE_H = 112
+const NODE_H = 96
 const GAP_X = 80
 const GAP_Y = 20
 const ROW_GAP = 48
@@ -93,55 +94,103 @@ export function TopologyFlow(props: Props) {
   const other = focus && selectedId ? [] : model.other.filter((node) => !filtering || matches(node))
   const isBad = (node: TopologyNode) => isConflict(node) || toneFor(node).includes("text-destructive")
 
-  type Placed = { node: TopologyNode; x: number; y: number; older?: number }
-  const edgeColor = (target: TopologyNode) => {
-    if (target.identity.kind === "Pod") { const state = podState(target); return state === "failing" ? "destructive" as const : state === "starting" ? "warning" as const : state === "ready" ? "success" as const : undefined }
-    const signal = runtimeSignal(target)
-    return isBad(target) || signal === "degraded" ? "destructive" as const : signal === "progressing" ? "warning" as const : signal === "healthy" ? "success" as const : undefined
+  type Placed = { node: TopologyNode; x: number; y: number; older?: number; missing?: { count: number; desired: number; workload: TopologyNode } }
+  type EdgeSpec = { from: string; to: string; color?: "destructive" | "warning"; animated: boolean; dashed?: boolean; label?: string }
+  /** The node a problem starts at: a failing workload or pod. Traffic and services in front of it are affected, not the cause. */
+  const isCause = (node: TopologyNode) => node.identity.kind === "Pod" ? podState(node) === "failing" : !node.routingHealth && (isBad(node) || runtimeSignal(node) === "degraded")
+  const edgeTo = (target: TopologyNode): Pick<EdgeSpec, "color" | "animated"> => {
+    const starting = target.identity.kind === "Pod" ? podState(target) === "starting" : runtimeSignal(target) === "progressing"
+    return { color: isCause(target) ? "destructive" : starting ? "warning" : undefined, animated: starting }
   }
 
-  const card = ({ node, x, y, older = 0 }: Placed) => {
+  const card = ({ node, x, y, older = 0, missing }: Placed) => {
+    if (missing) {
+      const failing = runtimeSignal(missing.workload) === "degraded" || isBad(missing.workload)
+      return <Flow.Node key={node.id} id={node.id} position={{ x, y }} off onPress={() => onSelect(missing.workload.id)} aria-label={`${missing.count} of ${missing.desired} pods of ${missing.workload.identity.name} not running`} style={{ width: NODE_W, height: NODE_H }}>
+        <div className="flex h-full items-start gap-3 p-3">
+          <Flow.NodeIcon status={failing ? "destructive" : "warning"}><HugeiconsIcon icon={iconFor("Pod")} strokeWidth={1.6} /></Flow.NodeIcon>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted-foreground">Pod · Not running</p>
+            <Flow.NodeTitle className="truncate">{missing.count} of {missing.desired} {missing.desired === 1 ? "pod" : "pods"} missing</Flow.NodeTitle>
+            <Flow.NodeDescription className="truncate">{missing.workload.health?.reason || "Waiting to be created"}</Flow.NodeDescription>
+          </div>
+        </div>
+      </Flow.Node>
+    }
     const pod = node.identity.kind === "Pod"
     const workload = ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"].includes(node.identity.kind)
     const state = pod ? podState(node) : null
-    const bad = isBad(node)
     const sync = stateFor(node)
     const flow = workload ? rollout(node, older) : null
-    const chip: Chip = isConflict(node) ? { label: "Owned elsewhere", color: "warning" } : pod && state ? { label: podLabel(node), color: podChip[state] } : flow?.rolling ? { label: "Rolling out", color: "warning" } : signalChip[runtimeSignal(node)]
-    const detail = pod ? [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ") : flow?.text || healthFor(node)
-    const extra = !pod && flow?.text ? healthFor(node) : ""
-    const edge = bad || state === "failing" ? "border-destructive/50" : ""
-    return <Flow.Node key={node.id} id={node.id} position={{ x, y }} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} className={`overflow-hidden ${edge}`} style={{ width: NODE_W, height: NODE_H }}>
-      <Flow.NodeHeader className="py-2">
-        <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"><HugeiconsIcon icon={iconFor(node.identity.kind)} strokeWidth={1.6} className="size-4 shrink-0" aria-hidden="true" /><span className="truncate">{node.identity.kind}</span></span>
-        <span className="flex shrink-0 items-center gap-1">{sync !== "unknown" && sync !== "observed" && <Flow.NodeBadge color="muted">{syncLabels[sync]}</Flow.NodeBadge>}<Flow.NodeBadge color={chip.color} className={state === "starting" ? "animate-pulse" : ""}>{chip.label}</Flow.NodeBadge></span>
-      </Flow.NodeHeader>
-      <Flow.NodeContent className="px-4 py-2.5">
-        <Flow.NodeTitle className="truncate" title={node.identity.name}>{node.identity.name}</Flow.NodeTitle>
-        <Flow.NodeDescription className={`line-clamp-2 ${bad && !flow?.text ? "text-destructive" : ""}`}>{detail}{extra && <span className={bad ? "block truncate text-destructive" : "block truncate"}>{extra}</span>}</Flow.NodeDescription>
-      </Flow.NodeContent>
+    const signal = runtimeSignal(node)
+    // A resource in the cluster without a health check (NetworkPolicy, ConfigMap) is present, not unobserved.
+    const chip: Chip = isConflict(node) ? { label: "Owned elsewhere", color: "warning" } : pod && state ? { label: podLabel(node), color: podChip[state] } : flow?.rolling ? { label: "Rolling out", color: "warning" } : signal === "unknown" && node.uid ? { label: "In cluster", color: "muted" } : signalChip[signal]
+    const cause = isCause(node)
+    const routing = node.routingHealth
+    const host = node.urls?.[0]?.replace(/^https?:\/\//, "").replace(/\/$/, "")
+    // The cause leads with why it fails; traffic in front of it says what it lacks, in a few words.
+    const detail = pod ? (cause && node.healthSummary?.waitingReason) || [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ")
+      : routing ? (routing.status === "healthy" || routing.status === "unknown" ? host || `${routing.readyPods}/${routing.totalPods} pods ready` : routing.label)
+        : cause ? conciseKubernetesMessage(healthFor(node))
+          : flow?.text || healthFor(node)
+    const absent = node.source === "desired" && !node.uid
+    return <Flow.Node key={node.id} id={node.id} position={{ x, y }} off={absent} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} style={{ width: NODE_W, height: NODE_H }}>
+      <div className="flex h-full items-start gap-3 p-3">
+        <Flow.NodeIcon status={chip.color}><HugeiconsIcon icon={iconFor(node.identity.kind)} strokeWidth={1.6} /></Flow.NodeIcon>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="truncate">{node.identity.kind} · <span className={state === "starting" ? "animate-pulse motion-reduce:animate-none" : ""}>{chip.label}</span></span>
+            {sync !== "unknown" && sync !== "observed" && <Flow.NodeBadge color="muted" className="shrink-0">{syncLabels[sync]}</Flow.NodeBadge>}
+          </p>
+          <Flow.NodeTitle className="truncate" title={node.identity.name}>{node.identity.name}</Flow.NodeTitle>
+          <Flow.NodeDescription className={`line-clamp-2 break-words ${cause ? "text-destructive" : ""}`} title={cause ? healthFor(node) : undefined}>{detail}</Flow.NodeDescription>
+        </div>
+      </div>
     </Flow.Node>
   }
 
-  const layout = rows.reduce<{ items: { placed: Placed[]; edges: { from: string; to: string; color: ReturnType<typeof edgeColor>; animated: boolean }[] }[]; top: number }>((acc, row) => {
+  // Columns sit at the same place in every row, so one caption names each.
+  const hasTraffic = rows.some((row) => row.traffic.length > 0)
+  const hasServices = rows.some((row) => row.services.length > 0)
+  const missingOf = (row: FlowRow) => {
+    const desired = row.workload.identity.kind === "Pod" ? 0 : row.workload.healthSummary?.desiredReplicas ?? 0
+    return { desired, count: Math.max(0, desired - row.pods.length) }
+  }
+  const hasPods = rows.some((row) => row.workload.identity.kind !== "Pod" && (row.pods.length > 0 || missingOf(row).count > 0))
+  const columnNames = [hasTraffic && "Traffic", hasServices && "Services", "Workload", hasPods && "Pods"].filter((name): name is string => Boolean(name))
+  const columnX = (name: string) => MARGIN + columnNames.indexOf(name) * (NODE_W + GAP_X)
+  const CAPTION = rows.length ? 28 : 0
+
+  const layout = rows.reduce<{ items: { placed: Placed[]; edges: EdgeSpec[] }[]; top: number }>((acc, row) => {
     const { workload } = row
     const pods = workload.identity.kind === "Pod" ? [] : row.pods
     const older = row.groups.filter((group) => group.pods.length === 0).length
-    const columns = [row.traffic, row.services, [workload], pods].filter((column) => column.length > 0)
+    const missing = missingOf(row)
+    const ghost: TopologyNode | null = missing.count > 0 ? { id: `${workload.id}:missing`, identity: { ...workload.identity, kind: "Pod", name: `${workload.identity.name}-missing` }, source: "desired" } : null
+    const columns: [string, TopologyNode[]][] = [["Traffic", row.traffic], ["Services", row.services], ["Workload", [workload]], ["Pods", ghost ? [...pods, ghost] : pods]]
     const placed: Placed[] = []
-    columns.forEach((column, c) => column.forEach((node, r) => placed.push({ node, x: MARGIN + c * (NODE_W + GAP_X), y: acc.top + r * (NODE_H + GAP_Y), older: node.id === workload.id ? older : 0 })))
-    const tallest = Math.max(...columns.map((column) => column.length))
+    for (const [name, column] of columns) column.forEach((node, r) => placed.push({ node, x: columnX(name), y: acc.top + r * (NODE_H + GAP_Y), older: node.id === workload.id ? older : 0, missing: node === ghost ? { ...missing, workload } : undefined }))
+    const tallest = Math.max(...columns.map(([, column]) => column.length))
     let bottom = acc.top + tallest * (NODE_H + GAP_Y) - GAP_Y
     if (row.config.length) { bottom += GAP_Y * 2; row.config.forEach((node, i) => placed.push({ node, x: MARGIN + i * (NODE_W + GAP_X), y: bottom })); bottom += NODE_H }
-    const edges: { from: string; to: string; color: ReturnType<typeof edgeColor>; animated: boolean }[] = []
-    const add = (from: string, to: TopologyNode) => edges.push({ from, to: to.id, color: edgeColor(to), animated: runtimeSignal(to) === "progressing" || (to.identity.kind === "Pod" && podState(to) === "starting") })
-    for (const edge of graph.edges) if (edge.relation === "routes to" && row.traffic.some((node) => node.id === edge.from) && row.services.some((node) => node.id === edge.to)) add(edge.from, nodeIndex.get(edge.to)!)
-    for (const service of row.services) add(service.id, workload)
-    for (const pod of pods) add(workload.id, pod)
+    const edges: EdgeSpec[] = []
+    for (const edge of graph.edges) {
+      if (edge.relation !== "routes to") continue
+      const from = row.traffic.find((node) => node.id === edge.from)
+      const to = row.services.find((node) => node.id === edge.to)
+      if (!from || !to) continue
+      const port = from.routingHealth?.backends?.find((backend) => backend.serviceName === to.identity.name)?.port
+      edges.push({ from: from.id, to: to.id, ...edgeTo(to), color: undefined, label: port ? `port ${port}` : undefined })
+    }
+    for (const service of row.services) edges.push({ from: service.id, to: workload.id, ...edgeTo(workload) })
+    for (const pod of pods) edges.push({ from: workload.id, to: pod.id, ...edgeTo(pod) })
+    if (ghost) edges.push({ from: workload.id, to: ghost.id, color: isCause(workload) ? "destructive" : "warning", animated: false, dashed: true })
     return { items: [...acc.items, { placed, edges }], top: bottom + ROW_GAP }
-  }, { items: [], top: MARGIN })
+  }, { items: [], top: MARGIN + CAPTION })
   const otherCols = 4
-  const otherPlaced: Placed[] = other.map((node, i) => ({ node, x: MARGIN + (i % otherCols) * (NODE_W + GAP_X), y: layout.top + Math.floor(i / otherCols) * (NODE_H + GAP_Y) }))
+  // Resources no workload uses get a caption of their own, so they do not read as traffic.
+  const otherTop = layout.top + (rows.length && other.length ? CAPTION : 0)
+  const otherPlaced: Placed[] = other.map((node, i) => ({ node, x: MARGIN + (i % otherCols) * (NODE_W + GAP_X), y: otherTop + Math.floor(i / otherCols) * (NODE_H + GAP_Y) }))
   const placedAll = [...layout.items.flatMap((item) => item.placed), ...otherPlaced]
 
   if (!rows.length && !other.length) return <div className="min-w-0 p-6"><EmptyState title={graph.nodes.length ? "No matching resources" : "No resources to show yet"} description={graph.nodes.length ? "Try another filter or search term." : "Build a plan to discover resources, or refresh the cluster once the application is deployed."} /></div>
@@ -168,7 +217,9 @@ export function TopologyFlow(props: Props) {
     <div ref={stage} className="min-h-80 flex-1">{viewport && <Flow key={layoutKey} label="Resource topology" defaultViewport={viewport} minZoom={0.2} className="h-full rounded-none border-0 bg-transparent">
       <Flow.Background variant="dots" />
       {placedAll.map(card)}
-      {layout.items.flatMap((item) => item.edges).map((edge) => <Flow.Edge key={`${edge.from}>${edge.to}`} from={edge.from} to={edge.to} variant="smoothstep" arrow animated={edge.animated} color={edge.color} width={1.5} />)}
+      {rows.length > 0 && other.length > 0 && <Flow.Caption position={{ x: MARGIN + 4, y: layout.top }}>Not used by a workload</Flow.Caption>}
+      {CAPTION > 0 && columnNames.map((name) => <Flow.Caption key={name} position={{ x: columnX(name) + 4, y: MARGIN }}>{name}</Flow.Caption>)}
+      {layout.items.flatMap((item) => item.edges).map((edge) => <Flow.Edge key={`${edge.from}>${edge.to}`} from={edge.from} to={edge.to} variant="smoothstep" arrow animated={edge.animated} dashed={edge.dashed} color={edge.color} width={1.5} label={edge.label} />)}
       <Flow.Controls position="bottom-left" />
     </Flow>}</div>
   </div>

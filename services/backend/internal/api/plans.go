@@ -68,25 +68,58 @@ func redactManifest(raw json.RawMessage) json.RawMessage {
 	return encoded
 }
 
+// sensitiveKey reports a field whose value may be credential material.
+func sensitiveKey(key string) bool {
+	lower := strings.ToLower(key)
+	for _, part := range []string{"password", "token", "secret", "privatekey", "accesskey", "authorization", "credential"} {
+		if strings.Contains(lower, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// referenceContainers are Kubernetes fields that name a Secret or request a token
+// without carrying it; inside them only referenceFields stay visible.
+var referenceContainers = map[string]bool{"secretKeyRef": true, "secretRef": true, "imagePullSecrets": true, "serviceAccountToken": true}
+var referenceFields = map[string]bool{"name": true, "key": true, "secretName": true, "path": true, "items": true, "mode": true, "defaultMode": true, "optional": true, "audience": true, "expirationSeconds": true}
+
 func redactObject(value any) any {
+	return redactValue(value, false, false)
+}
+
+// redactValue masks strings and numbers under sensitive field names. Booleans and
+// nulls carry no secret, and Kubernetes references (secretKeyRef, imagePullSecrets,
+// secret volumes, secretName) keep their names, so the diff still shows what changed.
+func redactValue(value any, sensitive, reference bool) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
+		_, isVolume := typed["name"]
 		for key, item := range typed {
-			lower := strings.ToLower(key)
-			if strings.Contains(lower, "password") || strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "privatekey") || strings.Contains(lower, "accesskey") || strings.Contains(lower, "authorization") {
-				result[key] = "[redacted]"
-				continue
+			childReference := reference || referenceContainers[key] || (key == "secret" && isVolume)
+			child := sensitive || sensitiveKey(key)
+			if key == "secretName" || (reference && referenceFields[key]) || (childReference && !reference) {
+				child = false
 			}
-			result[key] = redactObject(item)
+			// An env var or similar name/value pair named like a credential.
+			if key == "value" && sensitiveKey(stringValue(typed["name"])) {
+				child = true
+			}
+			result[key] = redactValue(item, child, childReference)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			result[i] = redactObject(item)
+			result[i] = redactValue(item, sensitive, reference)
 		}
 		return result
+	case string, float64, json.Number:
+		if sensitive {
+			return "[redacted]"
+		}
+		return value
 	default:
 		return value
 	}

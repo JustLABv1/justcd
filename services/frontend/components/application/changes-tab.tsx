@@ -149,7 +149,9 @@ function planPickerItems(plans: PlanRecord[], activeId: string | undefined, now:
     .map((plan) => {
       const status = planReviewStatus(plan, now)
       const when = new Date(plan.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-      return { value: plan.id, label: [planSummary(plan), when, status === "current" ? null : status].filter(Boolean).join(" · ") }
+      // A plan without changes that the reconciler closed was a check, not a deployment.
+      const noop = status === "applied" && plan.plan.changes.length === 0 && !plan.plan.rollback && !plan.plan.decommission
+      return { value: plan.id, label: [planSummary(plan), when, noop ? "checked" : status === "current" ? null : status].filter(Boolean).join(" · ") }
     })
 }
 
@@ -239,6 +241,8 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const title = activePlan?.plan.rollback ? "Rollback plan & diff" : activePlan?.plan.decommission ? "Deletion plan & diff" : "Plan & diff"
   const description = activePlan?.plan.rollback ? "A rollback is a new reviewed plan that restores a recorded deployment or Git revision." : activePlan?.plan.decommission ? "Every managed resource below will be checked again before it is deleted." : undefined
   const planInactive = Boolean(activePlan && !planActionable && activePlan.status !== "applied")
+  // The reconciler records a plan without changes as applied; nothing ran, so it is a check, not a deployment.
+  const appliedNoop = Boolean(activePlan && activePlan.status === "applied" && activePlan.plan.changes.length === 0 && !activePlan.plan.rollback && !activePlan.plan.decommission)
   const policyBlocked = activePlan?.plan.policyEvaluation?.mode === "block" && activePlan.plan.policyEvaluation.results.length > 0
   const blocked = busy || hasPendingOperation || policyBlocked
   const applyBlockedReason = planExpired ? "This plan has expired. Generate a fresh plan before approving or applying."
@@ -297,14 +301,19 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
           </Alert.Actions>
         </Alert>}
 
-        {activePlan.status === "applied" && <Alert tone="success" role="status">
+        {appliedNoop && <Alert tone="success" role="status">
+          <Alert.Icon />
+          <Alert.Title>Git and the cluster match</Alert.Title>
+          <Alert.Description>Checked {new Date(activePlan.createdAt).toLocaleString()} against commit <span className="font-mono">{activePlan.plan.revision.slice(0, 7)}</span>: there was nothing to deploy, so nothing was applied. Past deployments are in History.</Alert.Description>
+        </Alert>}
+        {activePlan.status === "applied" && !appliedNoop && <Alert tone="success" role="status">
           <Alert.Icon />
           <Alert.Title>Plan successfully applied</Alert.Title>
           <Alert.Description>These changes have already been executed. This plan is a historical snapshot, not a list of pending changes. Refresh the plan to compare Git with the current cluster state.</Alert.Description>
           <Alert.Actions><Button size="sm" variant="outline" onClick={() => setExpandedAppliedPlan(expandedAppliedPlan === activePlan.id ? null : activePlan.id)}>{expandedAppliedPlan === activePlan.id ? "Hide applied diff" : "View applied diff"}</Button></Alert.Actions>
         </Alert>}
-        {lifecycle}
-        {(!planInactive || expandedExpiredPlan === activePlan.id) && (activePlan.status !== "applied" || expandedAppliedPlan === activePlan.id) && <>
+        {!appliedNoop && lifecycle}
+        {!appliedNoop && (!planInactive || expandedExpiredPlan === activePlan.id) && (activePlan.status !== "applied" || expandedAppliedPlan === activePlan.id) && <>
           {activePlan.trigger && <p className="mb-4 break-all text-sm text-muted-foreground">Triggered by {activePlan.trigger.provider} push to <code>{activePlan.trigger.ref}</code> · delivery <code>{activePlan.trigger.deliveryId}</code> · reported <code>{activePlan.trigger.reportedCommit.slice(0, 12)}</code>{activePlan.trigger.reportedCommit !== activePlan.plan.revision ? " · branch advanced before planning" : ""}</p>}
           {activePlan.plan.rollback && <Card as="section" size="sm" className="mb-5"><Card.Content className="text-sm leading-6"><div className="flex items-center gap-2 font-semibold"><HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden="true" className="size-4 text-warning-foreground dark:text-warning" />Rollback target · {activePlan.plan.rollback.kind === "successful_sync" ? "successful deployment" : activePlan.plan.rollback.kind === "pre_operation" ? "state before an interrupted operation" : "Git revision"}</div><p className="mt-1">{activePlan.plan.rollback.revision ? `Resolved commit ${activePlan.plan.rollback.revision.slice(0, 12)}.` : "This checkpoint has no historical successful commit; the application ref will remain paused."}{activePlan.plan.rollback.createdAt ? ` Captured ${new Date(activePlan.plan.rollback.createdAt).toLocaleString()}.` : ""}{activePlan.plan.rollback.operationId ? ` Operation ${activePlan.plan.rollback.operationId.slice(0, 8)}.` : ""} {activePlan.plan.rollback.resourceCount !== undefined ? `${activePlan.plan.rollback.resourceCount} resources in target.` : ""}</p><p className="mt-2 font-medium">Kubernetes resources cannot be changed atomically. This diff may contain creations, updates, and deletions; a failure can leave a visible partial result.</p>{(activePlan.plan.ignored?.length ?? 0) > 0 && <p className="mt-2">{activePlan.plan.ignored?.length} difference{activePlan.plan.ignored?.length === 1 ? " is" : "s are"} limited by the application&apos;s current ignore rules.</p>}</Card.Content></Card>}
 

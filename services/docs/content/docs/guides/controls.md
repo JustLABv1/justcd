@@ -13,7 +13,7 @@ role, the application's state, and the selected Kubernetes credential's permissi
 | Applications | Create an application, or inspect applications discovered from Git. |
 | Application overview | Build a plan, inspect drift and health, and review reconciliation status. |
 | Plan review | Read the commit, destination, resource diff, ownership conflicts, and policy findings before approval or apply. |
-| Approvals | Review requests for the exact plan; expired or changed plans need fresh review. |
+| Approvals | Review requests for the exact plan: each shows the cluster and namespaces it changes and the commit it deploys, and can be filtered by cluster. Expired or changed plans need fresh review. |
 | Topology | Inspect managed resources and observed descendants; use the resource actions described below. |
 | Application Pull requests | Enable provider reporting, review PR plans, and manage preview settings. |
 | Test branch | Review a selected revision in the existing environment or create an isolated preview. |
@@ -35,7 +35,57 @@ for the current operation to finish before making a manual hotfix. Automatic
 sync stays paused until an owner selects **Resume reconciliation**. Explicit,
 reviewed manual syncs are still available while paused.
 
-The **Topology** tab offers actions for namespaced managed resources: rescale
+## Application page
+
+The application page opens on its **Resources** view. Under the name, the
+heading shows where the application runs (the cluster, with its connection state
+as a dot, and the namespaces) and, while deployments are restricted, until when.
+A status panel below has three cards: app health with the age of the last
+observation, sync status (tracked revision and deployed commit), and the last
+sync with its result. The heading has one highlighted action for the next step:
+**Check for changes** when there is no current plan, or **Review N changes**
+when a current plan has changes. Everything else, including checking for changes
+again, is in the **⋯** menu. **Settings → Source** lists source, renderer, namespaces and sync policy.
+Resources show as a tree or as a list; select one to see its health, its result
+in the last sync or rollback (status, attempts, the Kubernetes error), and its
+diff. When a resource is unhealthy because of another one (an Ingress in front
+of a Deployment that cannot start its pods), the details link to that resource.
+
+**Events** in the details are the resource's live Kubernetes events and those of
+the ReplicaSets and Pods it created, warnings first and refreshed every 20
+seconds, so a failure such as `FailedCreate` or `BackOff` can be read without a
+cluster login. JustCD reads them with the namespace credential, which needs
+`list` on `events`; Kubernetes keeps events for about an hour. The same is
+available as `GET /api/v1/applications/{applicationID}/resource-events` with
+`kind`, `namespace`, `name` and `apiVersion`.
+
+**Sync resource** (or **Retry resource** after a failure) reconciles one
+resource on its own. JustCD builds a fresh plan from the tracked revision that
+excludes every other change. When no review is required it is queued at once;
+otherwise the plan opens in **Changes** for approval. The same is available as
+`POST /api/v1/applications/{applicationID}/resource-sync` with `{"identity": …}`.
+
+The **History** tab starts with the rollout history: every finished sync and
+rollback with its revision, change counts, who started it and how long it took.
+A run that applied the same revision again is marked **Drift corrected**; the
+raw operations log, with resource actions and queued runs, opens below it.
+The result of a successful run says whether the changes landed: **Healthy**
+when the application became healthy afterwards, **Unhealthy** or **Not ready**
+when it did not within ten minutes (or before the next run), **Verifying** while
+that window is open, and **Applied** when no health was recorded for it. An
+application with a health gate is judged by the gate's verdict instead.
+The deployment the cluster runs now is marked **Current**. **Rollback** on an
+earlier successful deployment creates a reviewed rollback plan; failed runs offer
+**Retry** and, under the row menu, a restore of the state before the run.
+**Roll back to revision…** accepts any branch, tag or commit. Select a revision
+to see what that run deployed: every resource it created, updated or deleted, the
+changed fields, whether Kubernetes accepted each resource (attempts and the
+Kubernetes error when it failed), how each workload stood after the rollout, and
+the reviewed diff. The data is available from
+`GET /api/v1/applications/{applicationID}/deployments` and, for one run,
+`GET /api/v1/applications/{applicationID}/deployments/{operationID}`.
+
+The **Resources** view offers actions for namespaced managed resources: rescale
 Deployments and StatefulSets (including zero replicas), redeploy Deployments,
 StatefulSets and DaemonSets by restarting their current pod template, and delete
 live resources. Every action pauses the whole application before changing

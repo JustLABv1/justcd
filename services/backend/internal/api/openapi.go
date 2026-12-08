@@ -1156,6 +1156,28 @@ paths:
         '202': { description: Fresh plan queued or requires review }
         '409': { description: Operation is active or is not eligible for retry }
         '422': { description: A fresh plan could not be calculated }
+  /applications/{applicationID}/resource-sync:
+    post:
+      summary: Sync or retry one resource with a newly calculated plan (deployer or owner)
+      description: Builds a fresh plan from the tracked Git revision that excludes every change except the given resource identity. The plan is queued when it needs no review; otherwise it is returned for approval. Deletion plans and pull request previews are rejected.
+      responses:
+        '200': { description: The resource already matches Git }
+        '202': { description: Plan queued (status queued, with operation) or requires review (status review_required, with plan) }
+        '409': { description: An operation is active, or the application is being deleted }
+        '422': { description: The plan could not be calculated }
+  /applications/{applicationID}/deployments:
+    get:
+      summary: Rollout history of finished sync and rollback runs, newest first
+      description: Each entry carries the deployed revision, change counts, the actor, and the rollback target or pre-run checkpoint that restores it. Successful runs carry a verification (healthy, unhealthy, progressing, verifying, superseded or unknown) from the application's health gate or its recorded health within ten minutes of the run. Supports limit (1–100, default 20) and offset.
+      responses:
+        '200': { description: Items, total and hasMore }
+  /applications/{applicationID}/deployments/{operationID}:
+    get:
+      summary: What one finished sync or rollback run deployed
+      description: The resources the run created, updated or deleted, with changed field paths, and each resource's result (status, attempts, Kubernetes failure detail). Manifest diffs are available from the run's plan.
+      responses:
+        '200': { description: Changes and resources }
+        '404': { description: Not a finished sync or rollback run of this application }
   /applications/{applicationID}/rollback-targets:
     get:
       summary: List recorded successful deployments and failed-operation checkpoints
@@ -1302,6 +1324,21 @@ paths:
       summary: Show desired, managed, and read-only observed Kubernetes resources with their relationships
       responses:
         '200': { description: Resource graph with safe metadata and observation warnings }
+  /applications/{applicationID}/resource-events:
+    get:
+      summary: Live Kubernetes events of one resource and of what it created (workspace viewer)
+      description: Reads events in the resource's namespace with the namespace credential and keeps those about the resource, its ReplicaSets and its Pods, newest first, at most 100. Kubernetes keeps events for about an hour.
+      parameters:
+        - { name: applicationID, in: path, required: true, schema: { type: string } }
+        - { name: apiVersion, in: query, schema: { type: string } }
+        - { name: kind, in: query, required: true, schema: { type: string } }
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: events (type, reason, message, count, firstSeen, lastSeen, source, object) and a truncated flag }
+        '400': { description: The resource is not in a namespace of this application }
+        '403': { description: Workspace access required, or the namespace credential may not list events }
+        '502': { description: The cluster could not be reached }
   /applications/{applicationID}/health-gate:
     get:
       summary: Post-deploy health gate and its latest check (workspace viewer)
@@ -1362,6 +1399,10 @@ paths:
           name: applicationId
           schema: { type: string }
         - in: query
+          name: clusterId
+          description: Only plans that change this cluster.
+          schema: { type: string }
+        - in: query
           name: risk
           schema: { type: string, enum: [deletion, cluster, takeover, sync] }
         - in: query
@@ -1377,7 +1418,7 @@ paths:
           name: limit
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
-        '200': { description: Authorized, actionable requests with risk summaries and pagination metadata }
+        '200': { description: "Authorized, actionable requests with risk summaries, the revision and the destinations (cluster, namespaces) each plan changes, filter options for applications and clusters, and pagination metadata" }
   /approval-inbox/batch:
     post:
       summary: Queue independent approval checks for up to 20 reviewed plans

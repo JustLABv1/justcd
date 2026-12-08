@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowUpRight01Icon, Menu01Icon, HierarchySquare01Icon, ArrowLeft01Icon, ArrowRight01Icon, Alert02Icon, InformationCircleIcon, Cancel01Icon, FilterHorizontalIcon, Search01Icon, FocusPointIcon, FullScreenIcon, RefreshIcon, Layers01Icon, Settings02Icon, Globe02Icon, DatabaseIcon, CubeIcon, Router02Icon, ServerStack01Icon, Files01Icon, FileTextIcon, Key01Icon, Shield01Icon, Clock01Icon, PlayIcon, Route01Icon, WorkflowSquare04Icon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon, Menu01Icon, HierarchySquare01Icon, ArrowRight01Icon, Alert02Icon, InformationCircleIcon, Cancel01Icon, FilterHorizontalIcon, Search01Icon, FocusPointIcon, FullScreenIcon, RefreshIcon, Layers01Icon, Settings02Icon, Globe02Icon, DatabaseIcon, CubeIcon, Router02Icon, ServerStack01Icon, Files01Icon, FileTextIcon, Key01Icon, Shield01Icon, Clock01Icon, PlayIcon, Route01Icon, WorkflowSquare04Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Menu } from "@/components/panelui/menu"
@@ -23,6 +23,8 @@ import { podLabel, podState } from "@/lib/runtime-health"
 import { ResourceActions } from "@/components/resource-actions"
 import { Input } from "@/components/panelui/input"
 import { resourceURLs } from "@/lib/topology-map"
+import { problemSource } from "@/lib/topology-cause"
+import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { identityKey, observed, configurationResource, relatedNodes, syncState, type SyncState } from "@/lib/topology-view"
 import type { Application, Identity, ManagedResource, Operation, PlanRecord, ResourceTopology, TopologyNode } from "@/lib/types"
 
@@ -31,6 +33,7 @@ function runtimeDot(node: TopologyNode) {
   return signal === "healthy" ? "bg-success" : signal === "progressing" ? "bg-warning" : signal === "degraded" ? "bg-destructive" : "bg-muted-foreground/40"
 }
 
+const signalLabels = { healthy: "Healthy", progressing: "Progressing", degraded: "Degraded", unknown: "Not observed" } as const
 const labels: Record<SyncState, string> = { syncing: "Applying", applied: "Deployed · health separate", failed: "Failed", create: "Will be created", update: "Out of sync", delete: "Will be destroyed", synced: "Deployed", unknown: "State unknown", observed: "Observed" }
 const resourceIcons: Record<string, typeof CubeIcon> = {
   Service: Router02Icon, Pod: CubeIcon, Deployment: Layers01Icon,
@@ -223,48 +226,95 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const selectedResult = selected ? resultFor(selected) : undefined
   // Only resources JustCD manages from Git can be synced on their own: a change in the plan, or a failed result to retry.
   const selectedSyncable = Boolean(selected && canSyncResources && onSyncResource && !application.decommissioning && (stateFor(selected) === "failed" || planned.has(identityKey(selected.identity))))
-  const details = selected ? (
-<aside aria-label="Resource details" className={`${styles.inspector} min-w-0 space-y-5`}>
-        <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/40 text-muted-foreground"><HugeiconsIcon icon={iconFor(selected.identity.kind)} strokeWidth={1.6} className="size-5" aria-hidden="true" /></span><div className="min-w-0"><p className="text-sm font-medium uppercase tracking-widest text-muted-foreground">{selected.identity.kind}</p><h3 className="mt-1 break-all text-base font-semibold">{selected.identity.name}</h3></div></div><ResourceDetailsClose onClose={() => { setSelectedId(null); setFocus(false) }} /></div>
-
-        <div className="space-y-3">
-          <div className="flex items-start gap-2"><i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${runtimeDot(selected)}`} /><div className="min-w-0"><p className="text-xs text-muted-foreground">Runtime</p><p className={`text-sm font-medium break-words ${toneFor(selected)}`}>{healthFor(selected)}</p></div></div>
-          <dl className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs"><div className="flex items-center gap-2"><dt className="text-muted-foreground">Sync</dt><dd><StatusBadge status={labels[stateFor(selected)]} /></dd></div>{application.autoSyncPaused && <div className="flex items-center gap-2"><dt className="text-muted-foreground">Auto-sync</dt><dd><StatusBadge status="Paused" /></dd></div>}</dl>
+  const details = selected ? (() => {
+    const signal = runtimeSignal(selected)
+    const pod = selected.identity.kind === "Pod" && observed(selected)
+    const statusLabel = isConflict(selected) ? "Owned elsewhere" : pod ? podLabel(selected) : signal === "unknown" && selected.uid ? "In cluster" : signalLabels[signal]
+    const source = problemSource(graph, selected.id)
+    const summary = selected.healthSummary
+    const routing = selected.routingHealth
+    const urls = ["Ingress", "Route"].includes(selected.identity.kind) ? resourceURLs(selected) : []
+    const inDiff = (plan ?? stalePlan)?.plan.changes.some((change) => identityKey(change.identity) === identityKey(selected.identity))
+    const failedResult = selectedResult?.status === "failed" ? selectedResult : undefined
+    // The problem in one place: passed on from what it routes to (with a link there), or its own.
+    const problem = signal === "degraded" || signal === "progressing"
+    const facts: [string, ReactNode][] = [
+      ...urls.map((url, index): [string, ReactNode] => [index === 0 ? (urls.length > 1 ? "URLs" : "URL") : "", <Button key={url} variant="link" size="sm" nativeButton={false} render={<a href={url} target="_blank" rel="noopener noreferrer" />} className="h-auto max-w-full justify-start gap-1 p-0 text-left whitespace-normal break-all">{url.replace(/^https?:\/\//, "").replace(/\/$/, "")}<HugeiconsIcon icon={ArrowUpRight01Icon} className="size-3.5 shrink-0" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></Button>]),
+      ...(routing?.backends ?? []).map((backend, index): [string, ReactNode] => [index === 0 ? "Routes to" : "", <span key={`${backend.serviceName}-${index}`}>Service {backend.serviceName}{backend.port ? ` · port ${backend.port}` : ""}<span className="block text-muted-foreground">{backend.readyPods}/{backend.totalPods} pods ready</span></span>]),
+      ...(routing && !routing.backends?.length ? [["Endpoints", `${routing.readyPods}/${routing.totalPods} pods ready`] as [string, ReactNode]] : []),
+      ...(summary?.desiredReplicas !== undefined ? [["Replicas", `${summary.readyReplicas ?? 0}/${summary.desiredReplicas} ready${summary.updatedReplicas !== undefined && summary.updatedReplicas < summary.desiredReplicas ? ` · ${summary.updatedReplicas} updated` : ""}`] as [string, ReactNode]] : []),
+      ...(summary?.desiredScheduled !== undefined ? [["Pods", `${summary.numberReady ?? 0}/${summary.desiredScheduled} ready`] as [string, ReactNode]] : []),
+      ...(selected.identity.kind === "Pod" && summary ? [["Containers", `${summary.readyContainers ?? 0}/${summary.totalContainers ?? 0} ready · ${summary.restartCount ?? 0} restarts`] as [string, ReactNode]] : []),
+      ...(summary?.completions !== undefined ? [["Completions", `${summary.succeeded ?? 0}/${summary.completions}`] as [string, ReactNode]] : []),
+      ["Sync", <span key="sync">{stateFor(selected) === "observed" ? "Live in the cluster" : labels[stateFor(selected)]}{application.autoSyncPaused && <span className="text-muted-foreground"> · auto-sync paused</span>}</span>],
+      ...(selectedResult && !failedResult ? [[`Last ${lastRun?.type === "rollback" ? "rollback" : "sync"}`, `${selectedResult.status === "succeeded" ? "Applied" : selectedResult.status} · ${selectedResult.action}${selectedResult.attemptCount > 1 ? ` · attempt ${selectedResult.attemptCount}` : ""}${selectedResult.finishedAt ? ` · ${ago(selectedResult.finishedAt)}` : ""}`] as [string, ReactNode]] : []),
+      ["Namespace", selected.identity.namespace || "Cluster scope"],
+    ]
+    return <aside aria-label="Resource details" className={`${styles.inspector} min-w-0 space-y-5`}>
+      <header className="space-y-3">
+        <div className="flex items-start gap-3">
+          <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-foreground/[0.05] text-muted-foreground"><HugeiconsIcon icon={iconFor(selected.identity.kind)} strokeWidth={1.6} className="size-5" aria-hidden="true" /><i aria-hidden="true" className={`absolute -end-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card ${runtimeDot(selected)}`} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted-foreground">{selected.identity.kind} · {statusLabel}</p>
+            <h3 className="mt-0.5 break-all text-base font-semibold">{selected.identity.name}</h3>
+          </div>
+          <div className="flex shrink-0 items-center">
+            {canManageResources && onResourceActionComplete && selectedManagedResource?.identity.namespace && !selectedManagedResource.identity.clusterScoped && <ResourceActions key={selectedManagedResource.uid} applicationID={application.id} resource={selectedManagedResource} disabled={resourceActionsDisabled} onComplete={onResourceActionComplete} />}
+            <ResourceDetailsClose onClose={() => { setSelectedId(null); setFocus(false) }} />
+          </div>
         </div>
-        {selectedResult && <section aria-label="Last sync result" className="space-y-2">
-          <h4 className="text-sm font-semibold">Last {lastRun?.type === "rollback" ? "rollback" : "sync"}</h4>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><StatusBadge status={selectedResult.status} /><span>{selectedResult.action}{selectedResult.attemptCount > 1 ? ` · attempt ${selectedResult.attemptCount}` : ""}{selectedResult.finishedAt ? ` · ${ago(selectedResult.finishedAt)}` : ""}</span></div>
-          {(selectedResult.failureDetail || selectedResult.message) && <p className={`text-sm break-words ${selectedResult.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{selectedResult.failureDetail || selectedResult.message}</p>}
-        </section>}
-        {selectedSyncable && <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" loading={syncingResource === identityKey(selected.identity)} disabled={resourceActionsDisabled || Boolean(syncingResource)} onClick={() => onSyncResource?.(selected.identity)}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" />{selectedResult?.status === "failed" ? "Retry resource" : "Sync resource"}</Button></div>}
-        {(plan ?? stalePlan)?.plan.changes.some((change) => identityKey(change.identity) === identityKey(selected.identity)) && <Button type="button" variant="outline" onClick={async () => { if (document.fullscreenElement === root.current) await document.exitFullscreen(); onViewDiff(selected.identity) }}>View diff<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden="true" /></Button>}
-        {operation && <p className="text-sm text-muted-foreground">Plan operation: {operation.status} · {new Date(operation.finishedAt || operation.startedAt).toLocaleString()}</p>}
-        {canManageResources && onResourceActionComplete && selectedManagedResource?.identity.namespace && !selectedManagedResource.identity.clusterScoped && <ResourceActions key={selectedManagedResource.uid} applicationID={application.id} resource={selectedManagedResource} disabled={resourceActionsDisabled} onComplete={onResourceActionComplete} />}
-        {["Ingress", "Route"].includes(selected.identity.kind) && <section aria-label="Resource URLs" className="space-y-2 pt-1"><h4 className="text-sm font-semibold">URLs</h4>{resourceURLs(selected).length ? resourceURLs(selected).map((url) => <Button key={url} variant="outline" nativeButton={false} render={<a href={url} target="_blank" rel="noopener noreferrer" />} className="h-auto max-w-full justify-start whitespace-normal break-all text-left text-xs">{url}<HugeiconsIcon icon={ArrowUpRight01Icon} className="size-4 shrink-0" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></Button>) : <p className="text-xs text-muted-foreground">No concrete hostname or address is available yet. Wildcard hosts cannot be opened directly.</p>}<p className="text-xs text-muted-foreground">Configured addresses; availability depends on routing and cluster connectivity.</p></section>}
-        {selected.routingHealth && <section aria-label="Backend readiness" className="space-y-3 pt-1"><h4 className="text-sm font-semibold">Backend readiness</h4><p className={`text-sm ${toneFor(selected)}`}>{selected.routingHealth.label}</p><p className="text-xs text-muted-foreground">{selected.routingHealth.readyPods}/{selected.routingHealth.totalPods} matching pods ready. Based on Kubernetes observations; DNS, TLS, network policies, and external HTTP reachability have not been tested.</p>{selected.routingHealth.backends?.map((backend, index) => <div key={`${backend.serviceName}-${backend.port}-${index}`} className="space-y-1 text-xs"><p className="break-all font-medium">Service/{backend.serviceName}{backend.port ? ` · port ${backend.port}` : ""}</p><p className="text-muted-foreground">{backend.message}</p></div>)}</section>}
-        {selected.healthSummary?.containers && <ContainerList containers={selected.healthSummary.containers} title={selected.identity.kind === "Pod" ? "Containers" : "Images"} />}
-        <div><h4 className="text-sm font-semibold">Relationships ({connections.length})</h4><div className="mt-2 space-y-2">{connections.map((edge, i) => {
+        {(selectedSyncable || inDiff) && <div className="flex flex-wrap gap-2">
+          {selectedSyncable && <Button type="button" variant="outline" size="sm" loading={syncingResource === identityKey(selected.identity)} disabled={resourceActionsDisabled || Boolean(syncingResource)} onClick={() => onSyncResource?.(selected.identity)}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" />{failedResult ? "Retry resource" : "Sync resource"}</Button>}
+          {inDiff && <Button type="button" variant="outline" size="sm" onClick={async () => { if (document.fullscreenElement === root.current) await document.exitFullscreen(); onViewDiff(selected.identity) }}>View diff<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden="true" /></Button>}
+        </div>}
+      </header>
+
+      {failedResult && <Alert tone="destructive" variant="inline"><Alert.Icon /><Alert.Title>Last {lastRun?.type === "rollback" ? "rollback" : "sync"} failed{failedResult.attemptCount > 1 ? ` after ${failedResult.attemptCount} attempts` : ""}</Alert.Title><Alert.Description className="break-words">{conciseKubernetesMessage(failedResult.failureDetail || failedResult.message || "Kubernetes rejected the resource.")}</Alert.Description></Alert>}
+      {problem && (source ? <Alert tone={signal === "degraded" ? "destructive" : "warning"} variant="inline">
+        <Alert.Icon /><Alert.Title>{routing?.label || healthFor(selected)}</Alert.Title>
+        <Alert.Description>
+          <span className="block">Caused by <Button type="button" variant="link" size="sm" className="h-auto p-0 align-baseline" onClick={() => { setSelectedId(source.id); setMode("all") }}>{source.identity.kind} {source.identity.name}</Button></span>
+          <span className="mt-1 block line-clamp-3 break-words" title={healthFor(source)}>{conciseKubernetesMessage(healthFor(source))}</span>
+        </Alert.Description>
+      </Alert> : <Alert tone={signal === "degraded" ? "destructive" : "warning"} variant="inline">
+        <Alert.Icon /><Alert.Title>{selected.health?.reason || routing?.label || (signal === "degraded" ? "Not healthy" : "Not ready yet")}</Alert.Title>
+        <Alert.Description className="break-words">{conciseKubernetesMessage(routing?.message || healthFor(selected))}</Alert.Description>
+      </Alert>)}
+
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+        {facts.map(([key, value], index) => <div key={`${key}-${index}`} className="contents"><dt className="text-muted-foreground">{key}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}
+      </dl>
+
+      {summary?.containers && <ContainerList containers={summary.containers} title={selected.identity.kind === "Pod" ? "Containers" : "Images"} />}
+
+      <section aria-label="Related resources" className="space-y-1">
+        <h4 className="text-sm font-semibold">Related</h4>
+        {connections.length ? <ul className="-mx-2">{connections.map((edge, i) => {
           const other = graph.nodes.find((node) => node.id === (edge.from === selected.id ? edge.to : edge.from))
-          return other ? <Button type="button" key={i} variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal rounded-lg py-2.5 text-left text-xs" onClick={() => { setSelectedId(other.id); setMode("all") }}><HugeiconsIcon icon={iconFor(other.identity.kind)} strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span><span className="inline-flex items-center gap-1">{edge.from !== selected.id && <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} aria-hidden="true" className="size-3" />}{edge.from === selected.id ? edge.relation : `${edge.relation} from`}{edge.from === selected.id && <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-3" />}</span><span className="mt-1 block break-all font-medium">{other.identity.kind}/{other.identity.name}</span></span></Button> : null
-        })}{!connections.length && <p className="text-sm text-muted-foreground">No relationship detected in available manifests or observations.</p>}</div></div>
-        {selected.identity.kind === "Pod" && selected.healthSummary && <dl className="grid grid-cols-2 gap-3 pt-1 text-xs"><div><dt className="text-muted-foreground">Container readiness</dt><dd>{selected.healthSummary.readyContainers ?? 0}/{selected.healthSummary.totalContainers ?? 0}</dd></div><div><dt className="text-muted-foreground">Restarts</dt><dd>{selected.healthSummary.restartCount ?? 0}</dd></div></dl>}
-        {selected.healthSummary && <Disclosure className="pt-1" summary="Kubernetes health details" defaultOpen={Boolean(selected.healthSummary.failureReason)}><div className="space-y-3">
-          <dl className="grid grid-cols-2 gap-3 text-xs [&_dd]:text-base [&_dd]:tabular-nums">
-            {selected.healthSummary.readyReplicas !== undefined && <div><dt className="text-muted-foreground">Ready replicas</dt><dd className="mt-1 font-medium">{selected.healthSummary.readyReplicas}{selected.healthSummary.desiredReplicas !== undefined ? ` / ${selected.healthSummary.desiredReplicas}` : ""}</dd></div>}
-            {selected.healthSummary.updatedReplicas !== undefined && <div><dt className="text-muted-foreground">Updated replicas</dt><dd className="mt-1 font-medium">{selected.healthSummary.updatedReplicas}{selected.healthSummary.desiredReplicas !== undefined ? ` / ${selected.healthSummary.desiredReplicas}` : ""}</dd></div>}
-            {selected.healthSummary.availableReplicas !== undefined && <div><dt className="text-muted-foreground">Available replicas</dt><dd className="mt-1 font-medium">{selected.healthSummary.availableReplicas}{selected.healthSummary.desiredReplicas !== undefined ? ` / ${selected.healthSummary.desiredReplicas}` : ""}</dd></div>}
-            {selected.healthSummary.numberReady !== undefined && <div><dt className="text-muted-foreground">Ready pods</dt><dd className="mt-1 font-medium">{selected.healthSummary.numberReady}{selected.healthSummary.desiredScheduled !== undefined ? ` / ${selected.healthSummary.desiredScheduled}` : ""}</dd></div>}
-            {selected.healthSummary.updatedScheduled !== undefined && <div><dt className="text-muted-foreground">Updated pods</dt><dd className="mt-1 font-medium">{selected.healthSummary.updatedScheduled}{selected.healthSummary.desiredScheduled !== undefined ? ` / ${selected.healthSummary.desiredScheduled}` : ""}</dd></div>}
-            {selected.healthSummary.succeeded !== undefined && <div><dt className="text-muted-foreground">Job completions</dt><dd className="mt-1 font-medium">{selected.healthSummary.succeeded}{selected.healthSummary.completions !== undefined ? ` / ${selected.healthSummary.completions}` : ""}</dd></div>}
-            {selected.healthSummary.active !== undefined && <div><dt className="text-muted-foreground">Active pods</dt><dd className="mt-1 font-medium">{selected.healthSummary.active}</dd></div>}
-            {selected.healthSummary.failed !== undefined && <div><dt className="text-muted-foreground">Failed pods</dt><dd className="mt-1 font-medium">{selected.healthSummary.failed}</dd></div>}
-          </dl>
-          {selected.healthSummary.failureReason && <p className="text-xs text-destructive"><strong>{selected.healthSummary.failureReason}</strong>{selected.healthSummary.failureMessage ? ` · ${selected.healthSummary.failureMessage}` : ""}</p>}
-          {selected.healthSummary.conditions?.length ? <div className="space-y-2"><h5 className="text-xs font-semibold">Conditions</h5><ul className="space-y-2">{selected.healthSummary.conditions.map((condition, index) => <li key={`${condition.type}-${index}`} className="text-sm"><Disclosure summary={<span className="flex flex-wrap items-center gap-1.5"><strong>{condition.type}</strong><StatusBadge status={condition.status} />{condition.reason && <span className="font-normal text-muted-foreground">{condition.reason}</span>}</span>}>{condition.message && <p className="whitespace-pre-wrap break-words text-muted-foreground">{condition.message}</p>}{condition.lastTransitionTime && <p className="mt-1 text-sm text-muted-foreground">Transitioned {new Date(condition.lastTransitionTime).toLocaleString()}</p>}</Disclosure></li>)}</ul></div> : <p className="text-sm text-muted-foreground">Kubernetes has not reported explicit status conditions for this resource.</p>}
-        </div></Disclosure>}
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">{[["Namespace", selected.identity.namespace || "Cluster scope"], ["API version", selected.identity.apiVersion], ["Source", selected.source], ["Last observed", selected.observedAt ? new Date(selected.observedAt).toLocaleString() : "Not available"], ["Resource version", selected.resourceVersion || "Not available"]].map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{key}</dt><dd className="mt-1 break-words font-medium">{value}</dd></div>)}</dl>
-      </aside>
-  ) : null
+          if (!other) return null
+          const outgoing = edge.from === selected.id
+          return <li key={i}><Button type="button" variant="ghost" className="h-auto w-full justify-start gap-2.5 px-2 py-1.5 text-left text-sm font-normal" onClick={() => { setSelectedId(other.id); setMode("all") }}>
+            <i aria-hidden="true" className={`size-2 shrink-0 rounded-full ${runtimeDot(other)}`} />
+            <span className="min-w-0 flex-1 truncate">{other.identity.kind} {other.identity.name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{outgoing ? edge.relation : `${edge.relation} this`}</span>
+          </Button></li>
+        })}</ul> : <p className="text-sm text-muted-foreground">No relationship detected.</p>}
+      </section>
+
+      <Disclosure summary="Kubernetes details" defaultOpen={Boolean(summary?.failureReason) && !source}><div className="space-y-4">
+        {summary && <dl className="grid grid-cols-2 gap-3 text-xs [&_dd]:text-sm [&_dd]:tabular-nums">
+          {summary.availableReplicas !== undefined && <div><dt className="text-muted-foreground">Available replicas</dt><dd className="mt-0.5 font-medium">{summary.availableReplicas}{summary.desiredReplicas !== undefined ? ` / ${summary.desiredReplicas}` : ""}</dd></div>}
+          {summary.updatedScheduled !== undefined && <div><dt className="text-muted-foreground">Updated pods</dt><dd className="mt-0.5 font-medium">{summary.updatedScheduled}{summary.desiredScheduled !== undefined ? ` / ${summary.desiredScheduled}` : ""}</dd></div>}
+          {summary.active !== undefined && <div><dt className="text-muted-foreground">Active pods</dt><dd className="mt-0.5 font-medium">{summary.active}</dd></div>}
+          {summary.failed !== undefined && <div><dt className="text-muted-foreground">Failed pods</dt><dd className="mt-0.5 font-medium">{summary.failed}</dd></div>}
+        </dl>}
+        {summary?.failureReason && <p className="text-xs break-words"><strong>{summary.failureReason}</strong>{summary.failureMessage ? ` · ${summary.failureMessage}` : ""}</p>}
+        {summary?.conditions?.length ? <div className="space-y-2"><h5 className="text-xs font-semibold">Conditions</h5><ul className="space-y-2">{summary.conditions.map((condition, index) => <li key={`${condition.type}-${index}`} className="text-sm"><Disclosure summary={<span className="flex flex-wrap items-center gap-1.5"><strong>{condition.type}</strong><StatusBadge status={condition.status} />{condition.reason && <span className="font-normal text-muted-foreground">{condition.reason}</span>}</span>}>{condition.message && <p className="whitespace-pre-wrap break-words text-muted-foreground">{condition.message}</p>}{condition.lastTransitionTime && <p className="mt-1 text-sm text-muted-foreground">Transitioned {new Date(condition.lastTransitionTime).toLocaleString()}</p>}</Disclosure></li>)}</ul></div> : null}
+        {routing && <p className="text-xs text-muted-foreground">Readiness comes from Kubernetes observations; DNS, TLS, network policies and external HTTP reachability are not tested.</p>}
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">{[["API version", selected.identity.apiVersion], ["Source", selected.source], ["Last observed", selected.observedAt ? new Date(selected.observedAt).toLocaleString() : "Not available"], ["Resource version", selected.resourceVersion || "Not available"]].map(([key, value]) => <div key={key}><dt className="text-muted-foreground">{key}</dt><dd className="mt-0.5 break-words font-medium">{value}</dd></div>)}</dl>
+      </div></Disclosure>
+    </aside>
+  })() : null
 
   const attentionPanel = showAttention ? (
     <aside aria-label="Needs attention" className="space-y-4 p-4">

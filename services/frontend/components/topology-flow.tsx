@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Badge } from "@/components/panelui/badge"
 import { Flow } from "@/components/panelui/flow"
@@ -112,8 +113,7 @@ export function TopologyFlow(props: Props) {
     const chip: Chip = isConflict(node) ? { label: "Owned elsewhere", color: "warning" } : pod && state ? { label: podLabel(node), color: podChip[state] } : flow?.rolling ? { label: "Rolling out", color: "warning" } : signal === "unknown" && node.uid ? { label: "In cluster", color: "muted" } : signalChip[signal]
     // A failing workload leads with why it fails; replica counts follow.
     const failing = !pod && Boolean(flow?.text) && (bad || signal === "degraded")
-    // Kubernetes names the generated pod first ("pods \"x-5f8…\" is forbidden: …"); the cause is what fits.
-    const detail = pod ? [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ") : failing ? healthFor(node).replace(/^[a-z]+ "[^"]+" is forbidden: /, "Forbidden: ") : flow?.text || healthFor(node)
+    const detail = pod ? [(node.healthSummary?.restartCount ?? 0) > 0 ? `${node.healthSummary?.restartCount} restarts` : "", node.healthSummary ? `${node.healthSummary.readyContainers ?? 0}/${node.healthSummary.totalContainers ?? 0} containers ready` : ""].filter(Boolean).join(" · ") : failing ? conciseKubernetesMessage(healthFor(node)) : flow?.text || healthFor(node)
     const extra = !pod && flow?.text ? (failing ? flow.text : healthFor(node)) : ""
     const edge = bad || state === "failing" ? "border-destructive/50" : ""
     return <Flow.Node key={node.id} id={node.id} position={{ x, y }} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} className={`overflow-hidden ${edge}`} style={{ width: NODE_W, height: NODE_H }}>

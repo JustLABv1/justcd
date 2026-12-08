@@ -1,4 +1,5 @@
 import { runDuration } from "./relative-time.ts"
+import { conciseKubernetesMessage } from "./kubernetes-message.ts"
 import type { Deployment } from "./types.ts"
 
 type Tone = "success" | "destructive" | "warning" | "neutral"
@@ -17,7 +18,7 @@ export function rolloutOutcome(deployment: Pick<Deployment, "status" | "verifica
   const finished = deployment.finishedAt ?? deployment.startedAt
   const after = verification.at ? runDuration(finished, verification.at) : null
   const via = verification.source === "gate" ? "Health gate" : "Observed health"
-  const why = [verification.reason, verification.message].filter(Boolean).join(": ")
+  const why = [verification.reason, verification.message && conciseKubernetesMessage(verification.message)].filter(Boolean).join(": ")
   switch (verification.status) {
     case "healthy":
       return { label: "Healthy", tone: "success", detail: after ? `${via}: healthy ${after} after the sync` : `${via}: healthy after the sync` }

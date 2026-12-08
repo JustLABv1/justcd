@@ -17,6 +17,7 @@ import { api, errorMessage } from "@/lib/api"
 import { parseImage } from "@/lib/container-image"
 import { imageChanges } from "@/lib/image-changes"
 import { ago, runDuration } from "@/lib/relative-time"
+import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { rolloutOutcome } from "@/lib/rollout-verification"
 import { identityKey } from "@/lib/topology-view"
 import type { Change, Deployment, DeploymentDetail, Identity, PlanRecord, ResourceHealthAssessment } from "@/lib/types"
@@ -50,13 +51,24 @@ function RolloutStep({ state, title, children }: { state: StepState; title: stri
   </li>
 }
 
+/** Where the verdict comes from and when it was reached; the verdict itself is the step title. */
+function healthNote(deployment: Deployment) {
+  const verification = deployment.verification
+  if (!verification || verification.status === "unknown") return "No health was recorded in the ten minutes after this run."
+  if (verification.status === "superseded") return "A newer run replaced it before the health gate decided."
+  const via = verification.source === "gate" ? "Health gate" : "Observed health"
+  const after = verification.at ? runDuration(deployment.finishedAt ?? deployment.startedAt, verification.at) : null
+  if (verification.status === "verifying") return `${via} · checked until ten minutes after the run or until the next run`
+  return after ? `${via} · ${after} after the sync` : `${via} after the sync`
+}
+
 /** Did it land: Kubernetes accepted the changes, then the application became healthy. */
 function RolloutSteps({ deployment, rows }: { deployment: Deployment; rows: Row[] | null }) {
   const applied = rows?.filter((row) => row.result?.status === "succeeded").length ?? 0
   const failed = rows?.filter((row) => row.result?.status === "failed").length ?? 0
   const total = rows?.length ?? 0
   const verification = deployment.verification
-  const outcome = rolloutOutcome(deployment)
+  const unhealthyResources = verification?.status === "healthy" ? [] : verification?.resources ?? []
   const applyText = deployment.status === "succeeded"
     ? rows && total > 0 && rows.some((row) => row.result) ? `${applied} of ${total} resource${total === 1 ? "" : "s"} accepted by Kubernetes.` : "Kubernetes accepted the changes."
     : `${applied} of ${total} applied${failed ? ` · ${failed} failed` : ""}. ${deployment.status === "cancelled" ? "The run was cancelled." : "The run stopped."}`
@@ -71,10 +83,13 @@ function RolloutSteps({ deployment, rows }: { deployment: Deployment; rows: Row[
       <RolloutStep state={deployment.status === "succeeded" ? "done" : "failed"} title={deployment.status === "succeeded" ? "Applied to the cluster" : "Not fully applied"}>{applyText}</RolloutStep>
       <RolloutStep state={healthState} title={healthTitle}>
         {deployment.status === "succeeded" && <>
-          <p>{outcome.detail}{verification?.at && <> · <time dateTime={verification.at} title={new Date(verification.at).toLocaleString()}>{new Date(verification.at).toLocaleString()}</time></>}</p>
-          {verification && verification.resources && verification.resources.length > 0 && <ul className="mt-1.5 space-y-1">
-            {verification.resources.map((resource) => <li key={objectKey(resource.identity)} className="break-words"><span className="font-medium text-foreground">{resource.identity.kind} {resource.identity.name}</span> · {resource.reason}{resource.message ? `: ${resource.message}` : ""}</li>)}
-          </ul>}
+          <p>{healthNote(deployment)}</p>
+          {unhealthyResources.length > 0 ? <ul className="mt-2 space-y-2">
+            {unhealthyResources.map((resource) => <li key={objectKey(resource.identity)} className="min-w-0">
+              <p><span className="font-medium text-foreground">{resource.identity.kind} {resource.identity.name}</span> · {resource.reason}</p>
+              {resource.message && <p className="mt-0.5 line-clamp-3 break-words" title={resource.message}>{conciseKubernetesMessage(resource.message)}</p>}
+            </li>)}
+          </ul> : verification && (verification.reason || verification.message) && healthState !== "done" && <p className="mt-1 break-words">{[verification.reason, verification.message && conciseKubernetesMessage(verification.message)].filter(Boolean).join(": ")}</p>}
           {healthState === "unknown" && verification?.source !== "gate" && <p className="mt-1">JustCD judges a rollout by the application&apos;s workload health in the ten minutes after it; declare a health gate to make it part of the deployment.</p>}
         </>}
       </RolloutStep>
@@ -149,7 +164,6 @@ function ResourceRow({ row, plan, runSucceeded, defaultOpen, health }: { row: Ro
     <CollapsibleContent>
       <div className="space-y-3 pb-4 pl-1 text-sm">
         {failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>{name} failed{row.result && row.result.attemptCount > 1 ? ` after ${row.result.attemptCount} attempts` : ""}</Alert.Title><Alert.Description className="break-words">{failure}</Alert.Description></Alert>}
-        {health && !failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Applied, but not healthy afterwards</Alert.Title><Alert.Description className="break-words">{health.reason}{health.message ? `: ${health.message}` : ""}</Alert.Description></Alert>}
                 {row.changedPaths && row.changedPaths.length > 0 && <p className="text-muted-foreground">Changed fields: <span className="break-all font-mono text-xs text-foreground">{row.changedPaths.join(", ")}</span></p>}
         {!row.kind ? null
           : plan.status === "loading" ? <SectionLoading label={`Loading diff of ${name}`} />
@@ -228,7 +242,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
                   <h3 className="text-sm font-medium">
                     {rows.length} resource{rows.length === 1 ? "" : "s"}{failed > 0 && <span className="font-normal text-muted-foreground"> · {failed} failed</span>}
                   </h3>
-                  <div>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} runSucceeded={runSucceeded} health={unhealthy.get(objectKey(row.identity))} defaultOpen={rows.length === 1 || row.result?.status === "failed" || unhealthy.has(objectKey(row.identity))} />)}</div>
+                  <div>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} runSucceeded={runSucceeded} health={unhealthy.get(objectKey(row.identity))} defaultOpen={rows.length === 1 || row.result?.status === "failed"} />)}</div>
                 </section>}
         </SheetBody>
         {actions && <SheetFooter className="shrink-0 flex-row flex-wrap justify-end gap-2 border-t px-5 py-3">{actions}</SheetFooter>}

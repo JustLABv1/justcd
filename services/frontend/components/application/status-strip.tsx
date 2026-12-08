@@ -11,6 +11,7 @@ import { api } from "@/lib/api"
 import { clusterHealth } from "@/lib/connection-health"
 import { ago, runDuration } from "@/lib/relative-time"
 import { summarizeRuntime } from "@/lib/runtime-summary"
+import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { rolloutOutcome } from "@/lib/rollout-verification"
 import type { ApplicationStatus } from "@/lib/application-status"
 import type { ClusterStatus } from "@/hooks/use-cluster-statuses"
@@ -81,7 +82,7 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const healthStatus = application.healthCondition?.status ?? "Unknown"
   const failing = application.healthCondition?.resources?.find((item) => item.status !== "Healthy")
   const healthValue = topologyPending ? "Observing…" : runtime.total === 0 ? "No workload checks" : `${runtime.healthy}/${runtime.total} workloads ready`
-  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${failing.message.replace(/^[a-z]+ "[^"]+" is forbidden: /, "forbidden, ")}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
+  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${conciseKubernetesMessage(failing.message)}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
   // One signal per record: when the runtime is the worse state, the sync badge stays neutral.
   const runtimeWorse = status.runtime.reliable && status.runtime.observed && !["Healthy", "Unknown"].includes(status.runtime.status)
 
@@ -102,7 +103,8 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const duration = deployment ? runDuration(deployment.startedAt, deployment.finishedAt) : null
   // "Succeeded" only means Kubernetes accepted the changes; the outcome says whether they landed.
   const outcome = deployment ? rolloutOutcome(deployment) : null
-  const landed = outcome && ["Unhealthy", "Not ready", "Verifying"].includes(outcome.label) ? outcome.detail : null
+  // App health beside it already says why; this card only says whether the last rollout landed.
+  const landed = !outcome ? null : ({ Unhealthy: "Applied, but not healthy afterwards", "Not ready": "Applied, but not ready in time", Verifying: "Applied; waiting for it to become healthy" } as Record<string, string>)[outcome.label] ?? null
   const lastDetail = activeRun ? `Started ${ago(activeRun.startedAt)} by ${startedBy(activeRun, members)}`
     : landed ? landed
     : deployment ? [startedBy(deployment, members), duration && `took ${duration}`, deployment.failedResources > 0 && `${deployment.failedResources} resource${deployment.failedResources === 1 ? "" : "s"} failed`].filter(Boolean).join(" · ")

@@ -43,7 +43,16 @@ last sync with its result, and the destination cluster with its connection state
 and namespaces. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its
-diff.
+diff. When a resource is unhealthy because of another one (an Ingress in front
+of a Deployment that cannot start its pods), the details link to that resource.
+
+**Events** in the details are the resource's live Kubernetes events and those of
+the ReplicaSets and Pods it created, warnings first and refreshed every 20
+seconds, so a failure such as `FailedCreate` or `BackOff` can be read without a
+cluster login. JustCD reads them with the namespace credential, which needs
+`list` on `events`; Kubernetes keeps events for about an hour. The same is
+available as `GET /api/v1/applications/{applicationID}/resource-events` with
+`kind`, `namespace`, `name` and `apiVersion`.
 
 **Sync resource** (or **Retry resource** after a failure) reconciles one
 resource on its own. JustCD builds a fresh plan from the tracked revision that

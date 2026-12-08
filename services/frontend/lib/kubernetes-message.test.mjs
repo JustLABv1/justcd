@@ -11,3 +11,7 @@ test("drops the generated object name from other admission errors", () => {
   assert.equal(conciseKubernetesMessage('pods "app-1" is forbidden: exceeded quota: q, requested: cpu=2'), "Forbidden: exceeded quota: q, requested: cpu=2")
   assert.equal(conciseKubernetesMessage("Back-off pulling image"), "Back-off pulling image")
 })
+
+test("an event's 'Error creating:' prefix goes with the object name", () => {
+  assert.equal(conciseKubernetesMessage('Error creating: pods "web-1" is forbidden: exceeded quota: q'), "Forbidden: exceeded quota: q")
+})

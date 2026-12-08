@@ -17,6 +17,7 @@ import { StatusBadge } from "@/components/ui-kit"
 import { ago } from "@/lib/relative-time"
 import { runtimeSignal } from "@/lib/topology-map"
 import { ContainerList } from "./container-list"
+import { ResourceEventList } from "./resource-events"
 import styles from "./resource-map.module.css"
 import { TopologyFlow } from "./topology-flow"
 import { podLabel, podState } from "@/lib/runtime-health"
@@ -284,6 +285,8 @@ export function ResourceMap({ application, plan, inventory, operations, topology
       <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
         {facts.map(([key, value], index) => <div key={`${key}-${index}`} className="contents"><dt className="text-muted-foreground">{key}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}
       </dl>
+
+      {observed(selected) && selected.source !== "sample" && selected.identity.namespace && <ResourceEventList key={selected.id} applicationId={application.id} identity={selected.identity} />}
 
       {summary?.containers && <ContainerList containers={summary.containers} title={selected.identity.kind === "Pod" ? "Containers" : "Images"} />}
 

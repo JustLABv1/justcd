@@ -877,3 +877,16 @@ export type Deployment = {
 
 /** Result of `POST /applications/{id}/resource-sync`. */
 export type ResourceSyncResult = { status: "queued" | "review_required" | "up_to_date"; operation?: Operation; plan?: PlanRecord }
+
+/** One live Kubernetes event about a resource or something it created. */
+export type ResourceEvent = {
+  type: "Normal" | "Warning" | string
+  reason: string
+  message: string
+  count: number
+  firstSeen?: string
+  lastSeen?: string
+  source?: string
+  object: Identity
+}
+export type ResourceEvents = { events: ResourceEvent[]; truncated?: boolean }

@@ -1324,6 +1324,21 @@ paths:
       summary: Show desired, managed, and read-only observed Kubernetes resources with their relationships
       responses:
         '200': { description: Resource graph with safe metadata and observation warnings }
+  /applications/{applicationID}/resource-events:
+    get:
+      summary: Live Kubernetes events of one resource and of what it created (workspace viewer)
+      description: Reads events in the resource's namespace with the namespace credential and keeps those about the resource, its ReplicaSets and its Pods, newest first, at most 100. Kubernetes keeps events for about an hour.
+      parameters:
+        - { name: applicationID, in: path, required: true, schema: { type: string } }
+        - { name: apiVersion, in: query, schema: { type: string } }
+        - { name: kind, in: query, required: true, schema: { type: string } }
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: events (type, reason, message, count, firstSeen, lastSeen, source, object) and a truncated flag }
+        '400': { description: The resource is not in a namespace of this application }
+        '403': { description: Workspace access required, or the namespace credential may not list events }
+        '502': { description: The cluster could not be reached }
   /applications/{applicationID}/health-gate:
     get:
       summary: Post-deploy health gate and its latest check (workspace viewer)

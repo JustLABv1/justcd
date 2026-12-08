@@ -7,7 +7,7 @@ const NOT_USABLE = /not usable by user or serviceaccount/
  * serviceaccount"; only the constraints that were usable but rejected the pod say why.
  */
 export function conciseKubernetesMessage(message: string): string {
-  let text = message.trim().replace(/^[a-z]+ "[^"]+" is forbidden: /, "Forbidden: ")
+  let text = message.trim().replace(/^(?:Error creating: )?[a-z]+ "[^"]+" is forbidden: /, "Forbidden: ")
   const scc = text.match(/unable to validate against any security context constraint: \[?([\s\S]*)$/)
   if (scc) {
     const reasons = scc[1].replace(/\]\s*$/, "").split(/,\s*(?=provider\b)/)

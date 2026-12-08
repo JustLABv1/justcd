@@ -238,6 +238,7 @@ func (s *Server) routes() {
 	s.Mux.Handle("POST /api/v1/applications/{applicationID}/resource-actions", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.applicationResourceAction))))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/resources", s.requireAuth(http.HandlerFunc(s.listApplicationResources)))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/topology", s.requireAuth(http.HandlerFunc(s.applicationTopology)))
+	s.Mux.Handle("GET /api/v1/applications/{applicationID}/resource-events", s.requireAuth(http.HandlerFunc(s.applicationResourceEvents)))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/health-history", s.requireAuth(http.HandlerFunc(s.applicationHealthHistory)))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/environment", s.requireAuth(http.HandlerFunc(s.applicationEnvironment)))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/health-gate", s.requireAuth(http.HandlerFunc(s.applicationHealthGate)))

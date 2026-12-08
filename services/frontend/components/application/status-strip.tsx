@@ -11,20 +11,19 @@ import { api } from "@/lib/api"
 import { clusterHealth } from "@/lib/connection-health"
 import { ago, runDuration } from "@/lib/relative-time"
 import { summarizeRuntime } from "@/lib/runtime-summary"
+import { runtimeFreshness } from "@/lib/runtime-health"
 import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { rolloutOutcome } from "@/lib/rollout-verification"
 import type { ApplicationStatus } from "@/lib/application-status"
 import type { ClusterStatus } from "@/hooks/use-cluster-statuses"
 import type { Application, Deployment, Operation, ResourceTopology, WorkspaceMember } from "@/lib/types"
 
-const clusterTone = { healthy: "success", warning: "warning", critical: "destructive", unknown: "neutral" } as const
-
 /**
  * One compact status Card, the whole Card being the link to where the detail lives:
  * label, then the status badge with its value, then one muted line. No buttons inside,
  * so the four cards keep one height and one shape whatever their state.
  */
-function StatusCard({ label, badge, value, detail, render, loading = false }: { label: string; badge: ReactNode; value: ReactNode; detail: ReactNode; render: ReactElement; loading?: boolean }) {
+function StatusCard({ label, badge, value, detail, render, loading = false }: { label: ReactNode; badge: ReactNode; value: ReactNode; detail: ReactNode; render: ReactElement; loading?: boolean }) {
   return <Card size="sm" render={render} className="group/status min-w-0 cursor-pointer text-left outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring">
     <Card.Content className="space-y-1.5">
       <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
@@ -43,6 +42,34 @@ function startedBy(item: { actorId?: string; actorName?: string; trigger?: { pro
   if (item.trigger) return `${item.trigger.provider} push`
   const member = item.actorId ? members.find((candidate) => candidate.id === item.actorId) : undefined
   return member ? member.displayName || member.email : item.actorName || (item.actorId ? "Workspace member" : "Auto-sync")
+}
+
+/** "11s ago", ticking coarsely: the age of the runtime observation the App health card shows. */
+function useFreshness(observedAt?: string) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 10_000); return () => window.clearInterval(timer) }, [])
+  const freshness = runtimeFreshness(observedAt, now)
+  return { stale: freshness.stale, label: observedAt ? freshness.label.replace("Runtime observed ", "") : "not observed yet" }
+}
+
+/**
+ * Where the application runs, for the page heading: the cluster with its connection
+ * state as a dot, linking to the cluster connections, and the namespaces.
+ */
+export function ApplicationDestination({ application, cluster }: { application: Application; cluster?: ClusterStatus }) {
+  const health = cluster ? clusterHealth(cluster.cluster, cluster.agent, [application]) : null
+  const namespaces = application.namespaces.map((binding) => binding.namespace)
+  const dot = { healthy: "bg-success", warning: "bg-warning", critical: "bg-destructive", unknown: "bg-muted-foreground/50" }[health?.level ?? "unknown"]
+  const name = application.clusterName || application.clusterId
+  return <span className="inline-flex min-w-0 items-center gap-1.5">
+    <i aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
+    <Link href={`/workspaces/${application.workspaceId}/connections/clusters`} className="truncate rounded-sm underline decoration-transparent underline-offset-2 outline-none transition-colors hover:text-foreground hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring" title={health ? `${name}: ${health.label}${health.level !== "healthy" && health.level !== "unknown" ? ` · ${health.detail}` : ""}` : name}>
+      {name}<span className="sr-only">{health ? `, ${health.label}` : ""}</span>
+    </Link>
+    <span aria-hidden="true">/</span>
+    <span className="truncate" title={namespaces.join(", ")}>{namespaces.join(", ") || "no namespace"}</span>
+    {health && health.level !== "healthy" && health.level !== "unknown" && <span className="text-warning-foreground dark:text-warning">· {health.label}</span>}
+  </span>
 }
 
 /** The newest finished deployment, from the rollout history, so revision and actor survive plan expiry. */
@@ -65,7 +92,7 @@ function useLatestDeployment(applicationId: string, operations: Operation[]) {
  * deployment and where the application is deployed. Fixes live elsewhere (the
  * attention digest, Changes, History), so each card only leads there.
  */
-export function ApplicationStatusStrip({ application, status, topology, topologyPending, operations, operationsPending, operationsError = null, members, cluster, onOpenHealth, onSelectTab }: {
+export function ApplicationStatusStrip({ application, status, topology, topologyPending, operations, operationsPending, operationsError = null, members, reconnecting = false, onOpenHealth, onSelectTab }: {
   application: Application
   status: ApplicationStatus
   topology: ResourceTopology | null
@@ -74,7 +101,8 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   operationsPending: boolean
   operationsError?: unknown
   members: WorkspaceMember[]
-  cluster?: ClusterStatus
+  /** The live topology stream dropped; the health shown may be old. */
+  reconnecting?: boolean
   onOpenHealth: () => void
   onSelectTab: (tab: string) => void
 }) {
@@ -110,11 +138,11 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     : deployment ? [startedBy(deployment, members), duration && `took ${duration}`, deployment.failedResources > 0 && `${deployment.failedResources} resource${deployment.failedResources === 1 ? "" : "s"} failed`].filter(Boolean).join(" · ")
       : operationsError != null ? "Recent runs could not be loaded" : "No deployment has run yet"
 
-  const health = cluster ? clusterHealth(cluster.cluster, cluster.agent, [application]) : null
-  const namespaces = application.namespaces.map((binding) => binding.namespace)
+  const freshness = useFreshness(application.healthCondition?.observedAt)
+  const healthLabel = <span className="flex items-center gap-1.5">App health<span className={`font-normal ${freshness.stale || reconnecting ? "text-warning-foreground dark:text-warning" : ""}`} title={application.healthCondition?.observedAt ? `Observed ${new Date(application.healthCondition.observedAt).toLocaleString()} · updates automatically` : undefined}>· {reconnecting ? "reconnecting" : freshness.label}{application.healthCondition?.status === "Partial" ? " · partial" : ""}</span></span>
 
-  return <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" role="group" aria-label="Application status">
-    <StatusCard label="App health" loading={topologyPending && !application.healthCondition} render={<button type="button" onClick={onOpenHealth} aria-label={`App health: ${healthStatus}. Open health details`} />}
+  return <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3" role="group" aria-label="Application status">
+    <StatusCard label={healthLabel} loading={topologyPending && !application.healthCondition} render={<button type="button" onClick={onOpenHealth} aria-label={`App health: ${healthStatus}. Open health details`} />}
       badge={<StatusBadge status={healthStatus} />} value={healthValue} detail={healthDetail} />
     <StatusCard label="Sync status" render={<button type="button" onClick={() => onSelectTab("changes")} aria-label={`Sync status: ${status.sync.replaceAll("_", " ")}. Open changes`} />}
       badge={<StatusBadge status={status.sync} tone={runtimeWorse ? "neutral" : undefined} />}
@@ -123,9 +151,5 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab("activity")} aria-label="Last sync. Open history" />}
       badge={activeRun ? <StatusBadge status={activeRun.status} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
       value={lastValue} detail={lastDetail} />
-    <StatusCard label="Destination" render={<Link href={`/workspaces/${application.workspaceId}/connections/clusters`} aria-label={`Destination cluster ${application.clusterName || application.clusterId}. Open cluster connections`} />}
-      badge={health ? <StatusBadge status={health.label} tone={clusterTone[health.level]} /> : null}
-      value={<span title={application.clusterName || application.clusterId}>{application.clusterName || application.clusterId}</span>}
-      detail={<>{namespaces.length === 1 ? "Namespace" : "Namespaces"} {namespaces.join(", ") || "none"}{health && health.level !== "healthy" && health.level !== "unknown" ? ` · ${health.detail}` : ""}</>} />
   </div>
 }

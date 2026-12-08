@@ -37,10 +37,15 @@ reviewed manual syncs are still available while paused.
 
 ## Application page
 
-The application page opens on its **Resources** view, below a status panel with
-four cards: app health, sync status (tracked revision and deployed commit), the
-last sync with its result, and the destination cluster with its connection state
-and namespaces. **Settings → Source** lists source, renderer, namespaces and sync policy.
+The application page opens on its **Resources** view. Under the name, the
+heading shows where the application runs (the cluster, with its connection state
+as a dot, and the namespaces) and, while deployments are restricted, until when.
+A status panel below has three cards: app health with the age of the last
+observation, sync status (tracked revision and deployed commit), and the last
+sync with its result. The heading has one highlighted action for the next step:
+**Check for changes** when there is no current plan, or **Review N changes**
+when a current plan has changes. Everything else, including checking for changes
+again, is in the **⋯** menu. **Settings → Source** lists source, renderer, namespaces and sync policy.
 Resources show as a tree or as a list; select one to see its health, its result
 in the last sync or rollback (status, attempts, the Kubernetes error), and its
 diff. When a resource is unhealthy because of another one (an Ingress in front

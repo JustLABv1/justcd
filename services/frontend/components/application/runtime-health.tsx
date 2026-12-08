@@ -17,7 +17,7 @@ export function runtimeProblem(status: ApplicationStatus) {
   return status.runtime.reliable && status.runtime.observed && ["Degraded", "Missing"].includes(status.runtime.status)
 }
 
-export function RuntimeHealthStrip({ application, healthHistory, status, reconnecting = false, open: controlledOpen, onOpenChange, badges = true }: { application: Application; healthHistory: ApplicationHealthTransition[]; status: ApplicationStatus; reconnecting?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; /** False when a status panel already shows sync and runtime: only freshness, blockers and the dialog remain. */ badges?: boolean }) {
+export function RuntimeHealthStrip({ application, healthHistory, status, reconnecting = false, open: controlledOpen, onOpenChange, badges = true }: { application: Application; healthHistory: ApplicationHealthTransition[]; status: ApplicationStatus; reconnecting?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; /** False when a status panel already shows sync and runtime: only blockers and the dialog remain (the panel shows freshness). */ badges?: boolean }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const open = controlledOpen ?? uncontrolledOpen
   const setOpen = (next: boolean) => { setUncontrolledOpen(next); onOpenChange?.(next) }
@@ -29,7 +29,7 @@ export function RuntimeHealthStrip({ application, healthHistory, status, reconne
   // An unhealthy runtime must not hide behind a green sync badge, so it gets a badge of its own.
   const runtimeAlert = status.runtime.reliable && status.runtime.observed && !["Healthy", "Unknown"].includes(status.runtime.status)
   const parts = runtimeAlert ? status.parts.filter((part) => !part.startsWith("Runtime ")) : status.parts
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+  return <div className={badges ? "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" : "contents"}>
     {/* One signal per record: when the runtime is worse than the sync state, only the runtime badge is coloured. */}
     {badges && <StatusBadge status={status.sync} tone={runtimeAlert ? "neutral" : undefined} />}
     {badges && runtimeAlert && <StatusBadge status={`Runtime ${status.runtime.status}`} />}
@@ -39,7 +39,7 @@ export function RuntimeHealthStrip({ application, healthHistory, status, reconne
       Health details
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} aria-hidden="true" data-icon="inline-end" />
     </Button>}
-    <span className={freshness.stale || reconnecting ? "text-warning-foreground dark:text-warning" : ""} title={condition?.observedAt ? `${new Date(condition.observedAt).toLocaleString()} · Updates automatically` : undefined}>{freshness.label.replace("Runtime observed", "Observed")}{reconnecting ? " · Reconnecting" : freshness.stale && condition?.observedAt ? " · Stale" : ""}{condition?.status === "Partial" ? " · Partial observation" : ""}</span>
+    {badges && <span className={freshness.stale || reconnecting ? "text-warning-foreground dark:text-warning" : ""} title={condition?.observedAt ? `${new Date(condition.observedAt).toLocaleString()} · Updates automatically` : undefined}>{freshness.label.replace("Runtime observed", "Observed")}{reconnecting ? " · Reconnecting" : freshness.stale && condition?.observedAt ? " · Stale" : ""}{condition?.status === "Partial" ? " · Partial observation" : ""}</span>}
     <AppDialog open={open} onOpenChange={setOpen} variant="info" size="lg" title="Status and runtime health" description="Runtime readiness is separate from Git sync state. Partial means some runtime resources could not be assessed; configuration objects do not need workload health checks.">
       <div className="space-y-4">
         <StatusBadge status={condition?.status ?? "Unknown"} />

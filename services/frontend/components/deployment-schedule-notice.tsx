@@ -91,11 +91,13 @@ export function DeploymentScheduleNotice({
     const frozen = data?.decision.reasons.some((reason) =>
       reason.includes("deployment freeze")
     )
+    // Say when deploying is possible again, so the chip answers the question it raises.
+    const until = data?.decision.nextAllowedAt ? ` until ${shortMoment(data.decision.nextAllowedAt)}` : ""
     const label = unavailable
       ? "Schedule unavailable"
       : frozen
-        ? "Deployment freeze active"
-        : "Deployments restricted"
+        ? `Deployment freeze${until || " active"}`
+        : `Deployments restricted${until}`
     return (
       <Badge
         variant={unavailable ? "secondary" : "warning"}
@@ -147,4 +149,12 @@ export function DeploymentScheduleNotice({
       </ScheduleWarning>
     </div>
   )
+}
+
+/** "Fri 18:00" within the coming week, "12 Jan" beyond it: short enough for a chip. */
+function shortMoment(iso: string) {
+  const at = new Date(iso)
+  return at.getTime() - Date.now() < 6 * 86_400_000
+    ? at.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleDateString(undefined, { day: "numeric", month: "short" })
 }

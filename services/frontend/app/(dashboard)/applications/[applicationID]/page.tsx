@@ -12,11 +12,11 @@ import { useParams, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Tabs, TabsBadge, TabsList, TabsTrigger, TabsContent } from "@/components/panelui/tabs"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDataTransferHorizontalIcon, Edit02Icon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
-import { ActionMenu } from "@/components/action-menu"
+import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Edit02Icon, PauseIcon, RefreshIcon, TestTubeIcon, Upload01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
+import { RowActions } from "@/components/action-menu"
 import { ConvertToProfileDialog } from "@/components/applications/convert-to-profile"
 import { HistoryTab } from "@/components/application/history-tab"
-import { ApplicationStatusStrip } from "@/components/application/status-strip"
+import { ApplicationDestination, ApplicationStatusStrip } from "@/components/application/status-strip"
 import { useClusterStatuses } from "@/hooks/use-cluster-statuses"
 import { AttentionBar } from "@/components/application/attention-bar"
 import { ChangesTab } from "@/components/application/changes-tab"
@@ -814,31 +814,36 @@ export default function ApplicationDetailPage() {
 
   const operationBar = (embedded: boolean) => visibleOperation && application ? <OperationBar embedded={embedded} hideStages={!embedded} aiAction={visibleOperation.status === "failed" ? <AIAssistant key={`ai-op-${visibleOperation.id}`} workspaceId={application.workspaceId} applicationId={application.id} features={["summary", "diagnose"]} operations={[visibleOperation]} initialOperationId={visibleOperation.id} autoRun="summary" buttonLabel="Explain failure" /> : undefined} onCreatePlan={() => void createPlan()} canCreatePlan={!createPlanDisabled} key={visibleOperation.id} operation={visibleOperation} plan={plans.find((plan) => plan.id === visibleOperation.planId)} checkpointId={visibleOperationCheckpoint} canRestore={canApprove} disabled={busy || hasPendingOperation} onRestore={(target) => void createRollbackPlan(target)} canCancel={canDeploy && !busy} scheduleActions={visibleOperation.status === "queued" ? <ScheduledOperationActions operation={visibleOperation} canOverride={canApprove} canCancel={canDeploy} onUpdated={loadData} /> : undefined} onUpdated={loadData} onReviewResource={(identity) => { const operationPlan = plans.find((plan) => plan.id === visibleOperation.planId); if (operationPlan) setActivePlan(operationPlan); setReviewResource(diffId(identity)); selectTab("changes") }} /> : null
 
-  // The page header's filled action is for the next step only: a missing or outdated plan.
-  // With a current plan the next step is reviewing it (the plan card); when up to date there is none.
-  const refreshIsNextStep = !latestPlan || appStatus?.plan.state === "stale" || appStatus?.plan.state === "expired"
-  const refreshVariant = (activeTab === "topology" || activeTab === "activity") && refreshIsNextStep && plansError == null ? "default" : "outline"
-  const refreshLabel = latestPlan || plansError != null ? "Refresh plan" : "Create plan"
+  // The header has at most one filled button, for the next step: a missing or outdated plan
+  // ("Check for changes"), or a current plan with changes waiting for review. Up to date, there is none;
+  // checking again then lives in the ⋯ menu with everything else.
+  const refreshIsNextStep = (!latestPlan || appStatus?.plan.state === "stale" || appStatus?.plan.state === "expired") && plansError == null
+  const refreshLabel = latestPlan || plansError != null ? "Check for changes" : "Create plan"
+  const reviewIsNextStep = !refreshIsNextStep && appStatus?.plan.state === "current" && (appStatus.pendingChanges ?? 0) > 0 && activeTab !== "changes"
+  const refreshBlocked = planBlockedByNamespace && !application?.configurationMissing && !application?.decommissioning && canDeploy
   const runtimeIssue = appStatus ? runtimeProblem(appStatus) : false
+  const refreshButton = <Button loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled || refreshBlocked}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>
   const headerActions = application && <>
-      {!aiInAttention && <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} />}
       {pendingData.workspace && <span role="status" className="text-sm text-muted-foreground">Loading permissions…</span>}
-      {planBlockedByNamespace && !application.configurationMissing && !application.decommissioning && canDeploy
+      {refreshIsNextStep && (refreshBlocked
         ? <Tooltip>
-          <TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}><Button variant={refreshVariant} loading={pendingAction === "create-plan"} disabled><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button></TooltipTrigger>
-          <TooltipContent>Choose a namespace override before refreshing the plan</TooltipContent>
+          <TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}>{refreshButton}</TooltipTrigger>
+          <TooltipContent>Choose a namespace override before checking for changes</TooltipContent>
         </Tooltip>
-        : <Button variant={refreshVariant} loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>}
-      {(canApprove || canUploadSource) && <ActionMenu label="More actions" items={[
-        ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
+        : refreshButton)}
+      {reviewIsNextStep && <Button onClick={() => selectTab("changes")}><span>Review {appStatus!.pendingChanges} {appStatus!.pendingChanges === 1 ? "change" : "changes"}</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} aria-hidden="true" data-icon="inline-end" /></Button>}
+      {!aiInAttention && <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} />}
+      <RowActions label={application.name} items={[
+        ...(!refreshIsNextStep && (canDeploy || canApprove) ? [{ label: refreshLabel, icon: RefreshIcon, disabled: createPlanDisabled || refreshBlocked, onSelect: () => void createPlan() }] : []),
+        ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, separatorBefore: true, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
         ...(canApprove && manualPublication && !application.decommissioning ? [
           { label: "Update build setup", icon: Wrench01Icon, disabled: busy, onSelect: () => router.push(`/applications/${applicationID}/build-setup`) },
           { label: "Convert to profile…", icon: ArrowDataTransferHorizontalIcon, disabled: busy || hasPendingOperation, onSelect: () => setConvertOpen(true) },
         ] : []),
-        ...(canApprove && !application.decommissioning && !application.repositoryConfigurationId ? [{ label: "Edit application", icon: Edit02Icon, disabled: busy || hasPendingOperation || Boolean(application.branchTest), onSelect: () => router.push(`/applications/${applicationID}/edit`) }] : []),
+        ...(canApprove && !application.decommissioning && !application.repositoryConfigurationId ? [{ label: "Edit application", icon: Edit02Icon, separatorBefore: !canUploadSource, disabled: busy || hasPendingOperation || Boolean(application.branchTest), onSelect: () => router.push(`/applications/${applicationID}/edit`) }] : []),
         ...(canApprove && !application.branchTest ? [{ label: "Test branch…", icon: TestTubeIcon, disabled: busy || hasPendingOperation || application.decommissioning || Boolean(application.configurationMissing) || Boolean(application.rollbackResumeAvailable) || Boolean(application.applicationGroupId), onSelect: () => setBranchTestOpen(true) }] : []),
         ...(canApprove && !application.autoSyncPaused ? [{ label: "Pause auto-sync", icon: PauseIcon, separatorBefore: true, disabled: busy || hasPendingOperation, onSelect: () => void pauseSync() }] : []),
-      ]} />}
+      ]} />
     </>
 
   return <ScrollHeader onCollapsedChange={setHeaderCollapsed}>
@@ -850,7 +855,9 @@ export default function ApplicationDetailPage() {
       {wideHeader && <ScrollHeader.Actions>{headerActions}</ScrollHeader.Actions>}
     </ScrollHeader.Bar>
     <ScrollHeader.Large className="px-0 pb-0">
-      <PageHeading title={application?.name ?? "Application not found"} description="" badge={application && <div className="flex flex-wrap items-center gap-3"><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} metadata={application && <RuntimeHealthStrip badges={false} application={application} status={appStatus!} healthHistory={healthHistory} reconnecting={Boolean(topologyError)} open={healthOpen} onOpenChange={setHealthOpen} />} actions={!wideHeader ? headerActions : undefined} />
+      {/* Under the name: where it runs, and when deploying is restricted until. Revision and health live in the panel below. */}
+      <PageHeading title={application?.name ?? "Application not found"} description="" metadata={application && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground"><ApplicationDestination application={application} cluster={clusterStatuses[application.clusterId]} /><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} actions={!wideHeader ? headerActions : undefined} />
+      {application && <RuntimeHealthStrip badges={false} application={application} status={appStatus!} healthHistory={healthHistory} open={healthOpen} onOpenChange={setHealthOpen} />}
     </ScrollHeader.Large>
     {error != null && <ErrorNotice error={error} />}
     {/* Runtime health lives in the App health card; the digest holds what needs an action. */}
@@ -860,7 +867,7 @@ export default function ApplicationDetailPage() {
         onCancelDecommission={() => void cancelDecommission()}
         aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
         resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} onReviewOwners={() => selectTab("settings", "owners")} />}
-      {application && appStatus && <div className="mb-5"><ApplicationStatusStrip application={application} status={appStatus} topology={topology} topologyPending={pendingData.topology} operations={operations} operationsPending={pendingData.operations} operationsError={operationsError} members={workspaceMembers} cluster={clusterStatuses[application.clusterId]} onOpenHealth={() => setHealthOpen(true)} onSelectTab={(tab) => selectTab(tab)} /></div>}
+      {application && appStatus && <div className="mb-5"><ApplicationStatusStrip application={application} status={appStatus} topology={topology} topologyPending={pendingData.topology} operations={operations} operationsPending={pendingData.operations} operationsError={operationsError} members={workspaceMembers} reconnecting={Boolean(topologyError)} onOpenHealth={() => setHealthOpen(true)} onSelectTab={(tab) => selectTab(tab)} /></div>}
       <Tabs value={activeTab} onValueChange={(value) => selectTab(String(value))} className="min-w-0">
         {application && <TabsList aria-label="Application views">
           {[

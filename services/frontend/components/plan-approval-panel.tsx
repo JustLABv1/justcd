@@ -83,6 +83,7 @@ export function PlanApprovalPanel({
   actions,
   error,
   readOnly = false,
+  compact = false,
 }: {
   record: PlanRecord
   summary: PlanApprovalSummary | null
@@ -97,6 +98,8 @@ export function PlanApprovalPanel({
   actions?: ReactNode
   error?: unknown
   readOnly?: boolean
+  /** Inside the plan's review card, which already states the count and the action. */
+  compact?: boolean
 }) {
   const prefix = useId()
   const [now, setNow] = useState(() => Date.now())
@@ -156,9 +159,9 @@ export function PlanApprovalPanel({
       id="plan-approval-review"
       tabIndex={-1}
       aria-label="Approval review"
-      className="scroll-mt-5 space-y-7 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={`scroll-mt-5 outline-none focus-visible:ring-2 focus-visible:ring-ring ${compact ? "space-y-5" : "space-y-7"}`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      {!compact && <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-2">
           {current || (applied && summary) ? <>
             <p className="flex items-baseline gap-2">
@@ -177,7 +180,7 @@ export function PlanApprovalPanel({
             Your approval is recorded
           </span>
         ) : null}
-      </div>
+      </div>}
       {Boolean(error) && (
         <p role="alert" className="text-sm text-destructive">
           Could not load approvals: {errorMessage(error)}. Retrying automatically.

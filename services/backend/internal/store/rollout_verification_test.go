@@ -25,14 +25,14 @@ func TestVerifyRollout(t *testing.T) {
 		want        string
 		resources   int
 	}{
-		{"became healthy", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy), tr(10*time.Second, apphealth.Progressing), tr(40*time.Second, apphealth.Healthy)}, nil, later, nil, "healthy", 0},
-		{"stayed healthy", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy)}, nil, later, nil, "healthy", 0},
+		{"became healthy", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy), tr(10*time.Second, apphealth.Progressing), tr(40*time.Second, apphealth.Healthy)}, nil, later, nil, "healthy", 1},
+		{"stayed healthy", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy)}, nil, later, nil, "healthy", 1},
 		{"degraded after rollout", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy), tr(20*time.Second, apphealth.Degraded)}, nil, later, nil, "unhealthy", 1},
 		{"never recovered from before", []apphealth.Transition{tr(-time.Hour, apphealth.Degraded)}, nil, later, nil, "unhealthy", 1},
-		{"degraded only after the horizon", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy), tr(time.Hour, apphealth.Degraded)}, nil, later, nil, "healthy", 0},
+		{"degraded only after the horizon", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy), tr(time.Hour, apphealth.Degraded)}, nil, later, nil, "healthy", 1},
 		{"still rolling out", []apphealth.Transition{tr(10*time.Second, apphealth.Progressing)}, nil, at(time.Minute), nil, "verifying", 1},
 		{"superseded while progressing", []apphealth.Transition{tr(10*time.Second, apphealth.Progressing)}, &next, later, nil, "progressing", 1},
-		{"stale healthy right after apply", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy)}, nil, at(5 * time.Second), nil, "verifying", 0},
+		{"stale healthy right after apply", []apphealth.Transition{tr(-time.Hour, apphealth.Healthy)}, nil, at(5 * time.Second), nil, "verifying", 1},
 		{"no health record", nil, nil, later, nil, "unknown", 0},
 		{"gate failed", []apphealth.Transition{tr(time.Minute, apphealth.Degraded)}, nil, later, &gateVerdict{Status: "failed", FinishedAt: ptrTime(at(2 * time.Minute))}, "unhealthy", 1},
 		{"gate passed", nil, nil, later, &gateVerdict{Status: "passed"}, "healthy", 0},

@@ -24,7 +24,7 @@ type RolloutVerification struct {
 	Message string `json:"message,omitempty"`
 	// At is when the verdict was reached: healthy, or the unhealthy state observed.
 	At *time.Time `json:"at,omitempty"`
-	// Resources lists the workloads that were not healthy.
+	// Resources is every workload's health when the verdict was reached.
 	Resources []apphealth.ResourceAssessment `json:"resources,omitempty"`
 }
 
@@ -48,17 +48,11 @@ func verifyRollout(finished time.Time, end *time.Time, now time.Time, transition
 		}
 		return last
 	}
-	unhealthy := func(t *apphealth.Transition) []apphealth.ResourceAssessment {
+	assessments := func(t *apphealth.Transition) []apphealth.ResourceAssessment {
 		if t == nil {
 			return nil
 		}
-		out := make([]apphealth.ResourceAssessment, 0)
-		for _, resource := range t.Resources {
-			if resource.Status != apphealth.Healthy {
-				out = append(out, resource)
-			}
-		}
-		return out
+		return t.Resources
 	}
 	if gate != nil {
 		v := &RolloutVerification{Source: "gate", Message: gate.Message, At: gate.FinishedAt}
@@ -67,13 +61,13 @@ func verifyRollout(finished time.Time, end *time.Time, now time.Time, transition
 			v.Status = "healthy"
 		case "failed":
 			v.Status = "unhealthy"
-			if gate.FinishedAt != nil {
-				v.Resources = unhealthy(statusAt(*gate.FinishedAt))
-			}
 		case "pending":
 			v.Status = "verifying"
 		default:
 			v.Status = "superseded"
+		}
+		if gate.FinishedAt != nil && v.Status != "superseded" {
+			v.Resources = assessments(statusAt(*gate.FinishedAt))
 		}
 		return v
 	}
@@ -95,7 +89,7 @@ func verifyRollout(finished time.Time, end *time.Time, now time.Time, transition
 		}
 		return &RolloutVerification{Status: "unknown", Source: "observed", Message: "No health was recorded for this rollout."}
 	}
-	v := &RolloutVerification{Source: "observed", Reason: last.Reason, Message: last.Message}
+	v := &RolloutVerification{Source: "observed", Reason: last.Reason, Message: last.Message, Resources: assessments(last)}
 	changedAfter := last.ChangedAt.After(finished)
 	if changedAfter {
 		at := last.ChangedAt
@@ -111,14 +105,12 @@ func verifyRollout(finished time.Time, end *time.Time, now time.Time, transition
 			v.Reason, v.Message = "", ""
 		}
 	case apphealth.Degraded, apphealth.Missing:
-		v.Resources = unhealthy(last)
 		if still {
 			v.Status = "verifying"
 		} else {
 			v.Status = "unhealthy"
 		}
 	case apphealth.Progressing:
-		v.Resources = unhealthy(last)
 		if still {
 			v.Status = "verifying"
 		} else {

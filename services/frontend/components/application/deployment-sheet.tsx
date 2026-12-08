@@ -2,25 +2,25 @@
 
 import { useEffect, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight02Icon, CancelCircleIcon, CheckmarkCircle02Icon, Clock01Icon, Copy01Icon, HelpCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { ArrowDown01Icon, ArrowRight02Icon, CancelCircleIcon, CheckmarkCircle02Icon, Clock01Icon, Copy01Icon, MinusSignCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
+import { Table } from "@/components/panelui/table"
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/panelui/sheet"
 import { ManifestDiff } from "@/components/manifest-diff"
 import { SectionLoading } from "@/components/section-loading"
 import { useToast } from "@/components/toast-provider"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { EmptyState, StatusBadge } from "@/components/ui-kit"
 import { api, errorMessage } from "@/lib/api"
 import { parseImage } from "@/lib/container-image"
 import { imageChanges } from "@/lib/image-changes"
 import { ago, runDuration } from "@/lib/relative-time"
 import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
-import { rolloutOutcome } from "@/lib/rollout-verification"
+import { appliedState, healthState, rolloutOutcome, type CellState } from "@/lib/rollout-verification"
 import { identityKey } from "@/lib/topology-view"
-import type { Change, Deployment, DeploymentDetail, Identity, PlanRecord, ResourceHealthAssessment } from "@/lib/types"
+import type { Change, Deployment, DeploymentDetail, Identity, PlanRecord } from "@/lib/types"
 
 const kindTone = { create: "success", update: "info", delete: "destructive" } as const
 type Row = { identity: Identity; kind?: "create" | "update" | "delete"; changedPaths?: string[]; takeover?: boolean; result?: DeploymentDetail["resources"][number] }
@@ -38,63 +38,47 @@ function rowsOf(detail: DeploymentDetail): Row[] {
   return [...rows, ...[...results.values()].map((result) => ({ identity: result.identity, result }))]
 }
 
-const objectKey = (identity: Identity) => `${identity.kind}/${identity.namespace}/${identity.name}`
+const objectKey = (identity: Identity) => `${identity.kind}/${identity.namespace ?? ""}/${identity.name}`
 
-type StepState = "done" | "failed" | "waiting" | "unknown"
-const stepIcon = { done: CheckmarkCircle02Icon, failed: CancelCircleIcon, waiting: Clock01Icon, unknown: HelpCircleIcon }
-const stepTone = { done: "text-success-foreground dark:text-success", failed: "text-destructive", waiting: "text-warning-foreground dark:text-warning", unknown: "text-muted-foreground" }
+const cellIcon = { success: CheckmarkCircle02Icon, destructive: CancelCircleIcon, warning: Clock01Icon, muted: MinusSignCircleIcon }
+const cellTone = { success: "text-success-foreground dark:text-success", destructive: "text-destructive", warning: "text-warning-foreground dark:text-warning", muted: "text-muted-foreground" }
 
-function RolloutStep({ state, title, children }: { state: StepState; title: string; children?: ReactNode }) {
-  return <li className="flex gap-3 py-2.5">
-    <HugeiconsIcon icon={stepIcon[state]} strokeWidth={1.8} aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${stepTone[state]}`} />
-    <div className="min-w-0 flex-1 text-sm"><p className="font-medium">{title}</p>{children && <div className="mt-0.5 text-muted-foreground">{children}</div>}</div>
-  </li>
+/** A status in a table cell: icon and word, quiet unless something is wrong. */
+function StateCell({ state }: { state: CellState }) {
+  return <span className="inline-flex min-w-0 items-start gap-1.5 text-sm">
+    <HugeiconsIcon icon={cellIcon[state.tone]} strokeWidth={1.8} aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${cellTone[state.tone]}`} />
+    <span className="min-w-0"><span className={state.tone === "muted" ? "text-muted-foreground" : state.tone === "destructive" ? "text-destructive" : ""}>{state.label}</span>
+      {state.reason && <span className="block text-xs text-muted-foreground">{state.reason}</span>}</span>
+  </span>
 }
 
-/** Where the verdict comes from and when it was reached; the verdict itself is the step title. */
-function healthNote(deployment: Deployment) {
+/** Where the health verdict comes from, for the header. */
+function healthSource(deployment: Deployment) {
   const verification = deployment.verification
-  if (!verification || verification.status === "unknown") return "No health was recorded in the ten minutes after this run."
-  if (verification.status === "superseded") return "A newer run replaced it before the health gate decided."
-  const via = verification.source === "gate" ? "Health gate" : "Observed health"
+  if (deployment.status !== "succeeded" || !verification) return null
+  if (verification.status === "unknown") return "no health recorded after the sync"
+  if (verification.status === "superseded") return "replaced before the health gate decided"
+  const via = verification.source === "gate" ? "health gate" : "health observed"
+  if (verification.status === "verifying") return `${via}, still checking`
   const after = verification.at ? runDuration(deployment.finishedAt ?? deployment.startedAt, verification.at) : null
-  if (verification.status === "verifying") return `${via} · checked until ten minutes after the run or until the next run`
-  return after ? `${via} · ${after} after the sync` : `${via} after the sync`
+  return after ? `${via} ${after} after the sync` : `${via} after the sync`
 }
 
-/** Did it land: Kubernetes accepted the changes, then the application became healthy. */
-function RolloutSteps({ deployment, rows }: { deployment: Deployment; rows: Row[] | null }) {
-  const applied = rows?.filter((row) => row.result?.status === "succeeded").length ?? 0
-  const failed = rows?.filter((row) => row.result?.status === "failed").length ?? 0
-  const total = rows?.length ?? 0
+/** The one thing to act on when the rollout did not land: which workloads, and why. */
+function HealthAlert({ deployment }: { deployment: Deployment }) {
   const verification = deployment.verification
-  const unhealthyResources = verification?.status === "healthy" ? [] : verification?.resources ?? []
-  const applyText = deployment.status === "succeeded"
-    ? rows && total > 0 && rows.some((row) => row.result) ? `${applied} of ${total} resource${total === 1 ? "" : "s"} accepted by Kubernetes.` : "Kubernetes accepted the changes."
-    : `${applied} of ${total} applied${failed ? ` · ${failed} failed` : ""}. ${deployment.status === "cancelled" ? "The run was cancelled." : "The run stopped."}`
-  const healthState: StepState = deployment.status !== "succeeded" ? "unknown"
-    : !verification || verification.status === "unknown" || verification.status === "superseded" ? "unknown"
-      : verification.status === "healthy" ? "done" : verification.status === "unhealthy" ? "failed" : "waiting"
-  const healthTitle = deployment.status !== "succeeded" ? "Not verified: the changes were not fully applied"
-    : healthState === "done" ? "Became healthy" : healthState === "failed" ? "Not healthy after the rollout" : healthState === "waiting" ? (verification?.status === "verifying" ? "Waiting for the application to become healthy" : "Not ready in time") : "Health not verified"
-  return <section aria-label="Rollout result">
-    <h3 className="text-sm font-medium">Rollout</h3>
-    <ol className="divide-y">
-      <RolloutStep state={deployment.status === "succeeded" ? "done" : "failed"} title={deployment.status === "succeeded" ? "Applied to the cluster" : "Not fully applied"}>{applyText}</RolloutStep>
-      <RolloutStep state={healthState} title={healthTitle}>
-        {deployment.status === "succeeded" && <>
-          <p>{healthNote(deployment)}</p>
-          {unhealthyResources.length > 0 ? <ul className="mt-2 space-y-2">
-            {unhealthyResources.map((resource) => <li key={objectKey(resource.identity)} className="min-w-0">
-              <p><span className="font-medium text-foreground">{resource.identity.kind} {resource.identity.name}</span> · {resource.reason}</p>
-              {resource.message && <p className="mt-0.5 line-clamp-3 break-words" title={resource.message}>{conciseKubernetesMessage(resource.message)}</p>}
-            </li>)}
-          </ul> : verification && (verification.reason || verification.message) && healthState !== "done" && <p className="mt-1 break-words">{[verification.reason, verification.message && conciseKubernetesMessage(verification.message)].filter(Boolean).join(": ")}</p>}
-          {healthState === "unknown" && verification?.source !== "gate" && <p className="mt-1">JustCD judges a rollout by the application&apos;s workload health in the ten minutes after it; declare a health gate to make it part of the deployment.</p>}
-        </>}
-      </RolloutStep>
-    </ol>
-  </section>
+  if (deployment.status !== "succeeded" || !verification || !["unhealthy", "progressing"].includes(verification.status)) return null
+  const broken = (verification.resources ?? []).filter((resource) => resource.status !== "Healthy")
+  const title = verification.status === "unhealthy" ? "Applied, but not healthy afterwards" : "Applied, but not ready in time"
+  return <Alert tone={verification.status === "unhealthy" ? "destructive" : "warning"} variant="inline">
+    <Alert.Icon /><Alert.Title>{title}</Alert.Title>
+    <Alert.Description>
+      {broken.length ? <ul className="space-y-1.5">{broken.map((resource) => <li key={objectKey(resource.identity)} className="break-words">
+        <span className="font-medium text-foreground">{resource.identity.kind} {resource.identity.name}</span> · {resource.reason}
+        {resource.message && <span className="block line-clamp-3" title={resource.message}>{conciseKubernetesMessage(resource.message)}</span>}
+      </li>)}</ul> : [verification.reason, verification.message && conciseKubernetesMessage(verification.message)].filter(Boolean).join(": ")}
+    </Alert.Description>
+  </Alert>
 }
 
 function CopySha({ sha }: { sha: string }) {
@@ -138,40 +122,40 @@ function ImageSummary({ changes }: { changes: Change[] }) {
   </section>
 }
 
-/** A resource result only earns a badge when it is not the run's own outcome. */
-function ResultMark({ row, runSucceeded, health }: { row: Row; runSucceeded: boolean; health?: ResourceHealthAssessment }) {
-  const result = row.result
-  if (health && (!result || result.status === "succeeded")) return <StatusBadge status="Unhealthy" tone="destructive" />
-  if (!result) return runSucceeded ? null : <span className="text-xs text-muted-foreground">Not reached</span>
-  if (result.status !== "succeeded") return <StatusBadge status={result.status} />
-  return result.attemptCount > 1 ? <span className="text-xs text-muted-foreground">{result.attemptCount} attempts</span> : null
-}
-
-function ResourceRow({ row, plan, runSucceeded, defaultOpen, health }: { row: Row; plan: PlanState; runSucceeded: boolean; defaultOpen: boolean; health?: ResourceHealthAssessment }) {
+function ResourceRow({ row, plan, deployment, defaultOpen }: { row: Row; plan: PlanState; deployment: Deployment; defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const name = `${row.identity.kind} ${row.identity.name}`
   const change = plan.status === "loaded" ? plan.record.plan.changes.find((item) => identityKey(item.identity) === identityKey(row.identity)) : undefined
   const failure = row.result?.failureDetail || (row.result?.status === "failed" ? row.result.message : undefined)
-  return <Collapsible defaultOpen={defaultOpen} className="border-b last:border-b-0">
-    <CollapsibleTrigger className="w-full justify-between gap-3 rounded-none px-1 py-2.5 text-left font-normal focus-visible:ring-inset">
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-        {row.kind ? <Badge variant={kindTone[row.kind]} size="sm" className="uppercase">{row.kind}</Badge> : <Badge variant="secondary" size="sm">{row.result?.action || "applied"}</Badge>}
-        <span className="min-w-0 break-words text-sm font-medium">{name}</span>
-        {row.identity.namespace && <span className="text-xs text-muted-foreground">{row.identity.namespace}</span>}
-        {row.takeover && <Badge variant="warning" size="sm">Ownership takeover</Badge>}
-      </span>
-      <ResultMark row={row} runSucceeded={runSucceeded} health={health} />
-    </CollapsibleTrigger>
-    <CollapsibleContent>
-      <div className="space-y-3 pb-4 pl-1 text-sm">
-        {failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>{name} failed{row.result && row.result.attemptCount > 1 ? ` after ${row.result.attemptCount} attempts` : ""}</Alert.Title><Alert.Description className="break-words">{failure}</Alert.Description></Alert>}
-                {row.changedPaths && row.changedPaths.length > 0 && <p className="text-muted-foreground">Changed fields: <span className="break-all font-mono text-xs text-foreground">{row.changedPaths.join(", ")}</span></p>}
-        {!row.kind ? null
-          : plan.status === "loading" ? <SectionLoading label={`Loading diff of ${name}`} />
-            : change ? <div className="overflow-hidden rounded-lg border"><ManifestDiff before={change.before} after={change.after} changedPaths={change.changedPaths} takeover={change.takeover} /></div>
-              : <p className="text-muted-foreground">The diff of this run is no longer available.</p>}
-      </div>
-    </CollapsibleContent>
-  </Collapsible>
+  const detailId = `deployment-resource-${identityKey(row.identity).replace(/[^a-zA-Z0-9_-]/g, "-")}`
+  return <>
+    <Table.Row className={open ? "border-b-0" : undefined}>
+      <Table.Cell className="w-0">{row.kind ? <Badge variant={kindTone[row.kind]} size="sm" className="uppercase">{row.kind}</Badge> : <Badge variant="secondary" size="sm">{row.result?.action || "applied"}</Badge>}</Table.Cell>
+      <Table.Cell className="min-w-48 whitespace-normal">
+        <p className="break-words text-sm font-medium">{name}</p>
+        <p className="text-xs text-muted-foreground">{row.identity.namespace || "cluster-scoped"}{row.takeover && " · ownership takeover"}</p>
+      </Table.Cell>
+      <Table.Cell className="whitespace-normal"><StateCell state={appliedState(row.result, row.kind, deployment.status)} /></Table.Cell>
+      <Table.Cell className="whitespace-normal"><StateCell state={healthState(row.identity, row.kind, deployment)} /></Table.Cell>
+      <Table.Cell align="end" className="w-0">
+        <Button type="button" variant="ghost" size="icon-sm" aria-expanded={open} aria-controls={detailId} aria-label={`${open ? "Hide" : "Show"} changes of ${name}`} onClick={() => setOpen((value) => !value)}>
+          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </Button>
+      </Table.Cell>
+    </Table.Row>
+    {open && <Table.Row id={detailId} className="hover:bg-transparent">
+      <Table.Cell colSpan={5} className="whitespace-normal pt-0 pb-4">
+        <div className="space-y-3 text-sm">
+          {failure && <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>Kubernetes rejected {name}</Alert.Title><Alert.Description className="break-words">{conciseKubernetesMessage(failure)}</Alert.Description></Alert>}
+          {row.changedPaths && row.changedPaths.length > 0 && <p className="text-muted-foreground">Changed fields: <span className="break-all font-mono text-xs text-foreground">{row.changedPaths.join(", ")}</span></p>}
+          {!row.kind ? null
+            : plan.status === "loading" ? <SectionLoading label={`Loading diff of ${name}`} />
+              : change ? <div className="overflow-hidden rounded-lg border"><ManifestDiff before={change.before} after={change.after} changedPaths={change.changedPaths} takeover={change.takeover} /></div>
+                : <p className="text-muted-foreground">The diff of this run is no longer available.</p>}
+        </div>
+      </Table.Cell>
+    </Table.Row>}
+  </>
 }
 
 /**
@@ -212,9 +196,7 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
   const planState: PlanState = !planId ? { status: "missing" } : plan?.id !== planId ? { status: "loading" } : plan.record ? { status: "loaded", record: plan.record } : { status: "missing" }
   const current = state?.id === operationId ? state : null
   const rows = current?.detail ? rowsOf(current.detail) : []
-  const failed = rows.filter((row) => row.result?.status === "failed").length
   const runSucceeded = deployment?.status === "succeeded"
-  const unhealthy = new Map((deployment?.verification?.status === "unhealthy" || deployment?.verification?.status === "progressing" ? deployment.verification.resources ?? [] : []).map((resource) => [objectKey(resource.identity), resource]))
   const duration = deployment ? runDuration(deployment.startedAt, deployment.finishedAt) : null
   return <Sheet side="right" open={deployment !== null} onOpenChange={onOpenChange}>
     <SheetContent className="flex w-full max-w-full flex-col lg:max-w-[min(68rem,64vw)]">
@@ -229,20 +211,24 @@ export function DeploymentSheet({ applicationId, deployment, startedBy, actions,
             {startedBy} · <time dateTime={deployment.finishedAt ?? deployment.startedAt} title={new Date(deployment.finishedAt ?? deployment.startedAt).toLocaleString()}>{ago(deployment.finishedAt ?? deployment.startedAt)}</time>
             {duration && ` · took ${duration}`}
             {deployment.rollbackRevision && ` · restored ${deployment.rollbackRevision.slice(0, 7)}`}
+            {healthSource(deployment) && ` · ${healthSource(deployment)}`}
           </SheetDescription>
         </SheetHeader>
         <SheetBody className="space-y-5 px-5 pt-1 pb-6">
           {!runSucceeded && deployment.message && <Alert tone={deployment.status === "failed" ? "destructive" : "warning"} variant="inline"><Alert.Icon /><Alert.Title>{deployment.status === "failed" ? "The run failed" : "The run was cancelled"}</Alert.Title><Alert.Description className="break-words">{deployment.message}</Alert.Description></Alert>}
-          <RolloutSteps deployment={deployment} rows={current?.detail ? rows : null} />
+          <HealthAlert deployment={deployment} />
           {planState.status === "loading" ? <Skeleton className="h-24 w-full motion-reduce:animate-none" /> : planState.status === "loaded" && <ImageSummary changes={planState.record.plan.changes} />}
           {current?.error ? <Alert tone="destructive" variant="inline" role="alert"><Alert.Icon /><Alert.Title>The deployed resources could not be loaded</Alert.Title><Alert.Description>{errorMessage(current.error)}</Alert.Description><Alert.Actions><Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry</Button></Alert.Actions></Alert>
             : !current ? <SectionLoading label="Loading deployed resources" />
               : rows.length === 0 ? <EmptyState title="Nothing was changed" description="Git and the cluster already matched; this run applied no resource changes." />
-                : <section aria-label="Deployed resources" className="space-y-1">
-                  <h3 className="text-sm font-medium">
-                    {rows.length} resource{rows.length === 1 ? "" : "s"}{failed > 0 && <span className="font-normal text-muted-foreground"> · {failed} failed</span>}
-                  </h3>
-                  <div>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} runSucceeded={runSucceeded} health={unhealthy.get(objectKey(row.identity))} defaultOpen={rows.length === 1 || row.result?.status === "failed"} />)}</div>
+                : <section aria-label="Deployed resources" className="space-y-2">
+                  <h3 className="text-sm font-medium">Resources</h3>
+                  <Table aria-label="Deployed resources" density="compact" className="[&_td]:align-top">
+                    <Table.Header><Table.Row>
+                      <Table.Head><span className="sr-only">Change</span></Table.Head><Table.Head>Resource</Table.Head><Table.Head>Kubernetes</Table.Head><Table.Head>Health after the rollout</Table.Head><Table.Head><span className="sr-only">Details</span></Table.Head>
+                    </Table.Row></Table.Header>
+                    <Table.Body>{rows.map((row) => <ResourceRow key={identityKey(row.identity)} row={row} plan={planState} deployment={deployment} defaultOpen={row.result?.status === "failed"} />)}</Table.Body>
+                  </Table>
                 </section>}
         </SheetBody>
         {actions && <SheetFooter className="shrink-0 flex-row flex-wrap justify-end gap-2 border-t px-5 py-3">{actions}</SheetFooter>}

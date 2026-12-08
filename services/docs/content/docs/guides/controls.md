@@ -65,8 +65,9 @@ earlier successful deployment creates a reviewed rollback plan; failed runs offe
 **Retry** and, under the row menu, a restore of the state before the run.
 **Roll back to revision…** accepts any branch, tag or commit. Select a revision
 to see what that run deployed: every resource it created, updated or deleted, the
-changed fields, each resource's result (attempts and the Kubernetes error when it
-failed) and the reviewed diff. The data is available from
+changed fields, whether Kubernetes accepted each resource (attempts and the
+Kubernetes error when it failed), how each workload stood after the rollout, and
+the reviewed diff. The data is available from
 `GET /api/v1/applications/{applicationID}/deployments` and, for one run,
 `GET /api/v1/applications/{applicationID}/deployments/{operationID}`.
 

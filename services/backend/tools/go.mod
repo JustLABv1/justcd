@@ -1,6 +1,6 @@
 module github.com/justlab/justcd/services/backend/tools
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	helm.sh/helm/v4/cmd/helm

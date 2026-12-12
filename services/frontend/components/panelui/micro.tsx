@@ -1,5 +1,9 @@
 'use client';
 
+import { BarSparkline } from '@/components/charts/sparkline';
+import { RingChart } from '@/components/charts/ring-chart';
+import { Ring } from '@/components/charts/ring';
+
 /**
  * Micro — a pill that holds one small reading or one small control.
  *
@@ -46,7 +50,7 @@
  * `tone` says otherwise: `info`, `success`, `warning` or `destructive`, from
  * the theme. Use a tone for what a reading means, not to decorate it.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentProps, KeyboardEvent, ReactNode } from 'react';
 import { tv } from 'tailwind-variants';
 import { RollingNumber } from '@/components/panelui/rolling-number';
@@ -90,10 +94,6 @@ const microVariants = tv({
     plain: 'shrink-0 text-muted-foreground',
     mono: 'shrink-0 font-mono tabular-nums tracking-tight',
     spark: 'flex shrink-0 items-end gap-[2px]',
-    bar: [
-      'w-[3px] origin-bottom rounded-full bg-foreground/20',
-      `transition-[scale,background-color,height] duration-500 ${EASE} starting:scale-y-0 motion-reduce:transition-none`,
-    ],
     ring: 'relative inline-flex shrink-0 items-center justify-center',
     delta: 'inline-flex shrink-0 items-center gap-0.5 text-xs font-medium tabular-nums [&_svg]:size-3',
     button: [
@@ -207,7 +207,7 @@ function MicroMono({ muted, className, ...props }: MicroMonoProps) {
 }
 MicroMono.displayName = 'Micro.Mono';
 
-export interface MicroSparkProps extends Omit<ComponentProps<'span'>, 'children'> {
+export interface MicroSparkProps extends Omit<ComponentProps<'div'>, 'children'> {
   /** The values, oldest first. The last is drawn in the tone. */
   values: readonly number[];
   /** The colour of the last bar. Default `default`, the text's colour. */
@@ -219,32 +219,29 @@ export interface MicroSparkProps extends Omit<ComponentProps<'span'>, 'children'
 /** A run of thin bars, the newest in the tone. They rise when first shown. */
 function MicroSpark({ values, tone = 'default', height = 20, className, ...props }: MicroSparkProps) {
   const slots = microVariants();
-  const max = Math.max(...values, 1);
   return (
-    <span
-      data-slot="micro-spark"
-      aria-hidden="true"
-      className={slots.spark({ className })}
-      style={{ height }}
-      {...props}
-    >
-      {values.map((value, index) => (
-        <span
-          key={index}
-          className={slots.bar()}
-          style={{
-            height: `${Math.max(12, (value / max) * 100)}%`,
-            transitionDelay: `${index * 30}ms`,
-            background: index === values.length - 1 ? TONE[tone] : undefined,
-          }}
-        />
-      ))}
-    </span>
+    <div data-slot="micro-spark" aria-hidden="true" className={slots.spark({ className })} {...props}>
+      <BarSparkline
+        data={values}
+        dataKey={(value) => value}
+        width={Math.max(1, values.length * 5 - 2)}
+        height={height}
+        padding={0}
+        barGap={2}
+        color={TONE[tone]}
+        yDomain={[0, Math.max(...values, 1)]}
+        interactive={false}
+        hoverIndex={values.length - 1}
+        inactiveOpacity={0.2}
+        crosshair={false}
+        dot={false}
+      />
+    </div>
   );
 }
 MicroSpark.displayName = 'Micro.Spark';
 
-export interface MicroRingProps extends Omit<ComponentProps<'span'>, 'children'> {
+export interface MicroRingProps extends Omit<ComponentProps<'div'>, 'children'> {
   /** How full it is, from 0 to 100. */
   value: number;
   /** The arc's colour. Default `default`. */
@@ -260,17 +257,9 @@ function MicroRing({ value, tone = 'default', diameter, label, className, ...pro
   const size = useContext(SizeContext);
   const d = diameter ?? (size === 'sm' ? 26 : 32);
   const stroke = d > 28 ? 3.5 : 3;
-  const r = (d - stroke) / 2;
-  const length = 2 * Math.PI * r;
   const clamped = Math.min(100, Math.max(0, value));
-  // Starts empty, then sweeps to the value on the next frame.
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setShown(clamped));
-    return () => cancelAnimationFrame(frame);
-  }, [clamped]);
   return (
-    <span
+    <div
       data-slot="micro-ring"
       role="meter"
       aria-valuemin={0}
@@ -278,32 +267,18 @@ function MicroRing({ value, tone = 'default', diameter, label, className, ...pro
       aria-valuenow={clamped}
       aria-label={label}
       className={microVariants().ring({ className })}
-      style={{ width: d, height: d }}
       {...props}
     >
-      <svg viewBox={`0 0 ${d} ${d}`} width={d} height={d} className="-rotate-90" aria-hidden="true">
-        <circle
-          cx={d / 2}
-          cy={d / 2}
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeOpacity="0.12"
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={d / 2}
-          cy={d / 2}
-          r={r}
-          fill="none"
-          stroke={TONE[tone]}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={`${(length * shown) / 100} ${length}`}
-          className="transition-[stroke-dasharray] duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
-        />
-      </svg>
-    </span>
+      <RingChart
+        size={d}
+        padding={0}
+        strokeWidth={stroke}
+        baseInnerRadius={d / 2 - stroke}
+        data={[{ label: label ?? 'Progress', value: clamped, maxValue: 100, color: TONE[tone] }]}
+      >
+        <Ring index={0} showGlow={false} />
+      </RingChart>
+    </div>
   );
 }
 MicroRing.displayName = 'Micro.Ring';

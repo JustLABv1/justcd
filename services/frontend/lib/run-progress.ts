@@ -1,5 +1,17 @@
 import type { BackgroundTask, Identity, Operation, PlanRecord } from "./types"
 
+export function scheduleHold(operation?: Operation | null) {
+  if (operation?.status !== "queued" || !operation.scheduleDeferred || operation.scheduleOverrideReason) return null
+  const frozen = operation.waitingReasons?.some(reason => reason.includes("deployment freeze"))
+  const next = operation.nextAllowedAt
+  return {
+    reason: frozen ? "Deployment freeze" : "Outside maintenance window",
+    timing: next ? `Earliest ${new Date(next).toLocaleString(undefined, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    })}` : "No start time available",
+  }
+}
+
 /** A generated plan stops needing a review notice once its sync is queued. */
 export function planTaskHasOperation(
   task: BackgroundTask,
@@ -270,7 +282,8 @@ export function planLifecycleProgress({
   canApprove?: boolean
 }): RunProgress {
   const applied = plan.status === "applied" || operation?.status === "succeeded"
-  const dead = !applied && (expired || plan.status !== "current")
+  const hold = scheduleHold(operation)
+  const dead = !hold && !applied && (expired || plan.status !== "current")
   const approvalDone = approved >= required
   const opStatus: StageStatus =
     operation?.status === "running"
@@ -301,7 +314,7 @@ export function planLifecycleProgress({
         ? { badge: { label: "Expired", color: "destructive" as const }, tone: "destructive" as const }
         : { badge: { label: "Stale", color: "warning" as const }, tone: "warning" as const } : {}),
       // The expiry belongs to the plan, not to a step of its own.
-      deadline: !applied && plan.status === "current" ? plan.expiresAt : undefined,
+      deadline: !hold && !applied && plan.status === "current" ? plan.expiresAt : undefined,
       details: [],
     },
   ]
@@ -320,17 +333,18 @@ export function planLifecycleProgress({
       title: plan.plan.decommission ? "Delete" : "Sync",
       status: opStatus,
       time: operation?.startedAt,
+      ...(hold && { tone: "warning" as const, badge: { label: "Queued", color: "warning" as const } }),
       caption:
         opStatus === "running"
           ? operation?.progress?.total ? `${operation.progress.completed?.length ?? 0} / ${operation.progress.total} resources` : "Applying…"
           : opStatus === "queued"
-            ? operation?.scheduleDeferred && !operation.scheduleOverrideReason ? "Waiting for schedule" : "Waiting to start"
+            ? hold?.reason ?? "Waiting to start"
             : opStatus === "failed"
               ? operation?.progress?.cancelRequested ? "Stopped" : "Failed"
               : opStatus === "pending" ? "Applies the changes to the cluster"
               : opStatus === "skipped" ? "Not reached"
               : undefined,
-      details: [],
+      details: hold ? [{ label: "Schedule", value: hold.timing }] : [],
     },
     {
       id: "complete",

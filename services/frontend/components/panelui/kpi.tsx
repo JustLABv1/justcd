@@ -1,5 +1,7 @@
 'use client';
 
+import { AreaSparkline, LineSparkline } from '@/components/charts/sparkline';
+
 /**
  * Kpi — one number, and what it is doing.
  *
@@ -352,7 +354,7 @@ function KpiTrend({
 }
 KpiTrend.displayName = 'Kpi.Trend';
 
-export interface KpiChartProps extends Omit<ComponentProps<'svg'>, 'children' | 'color'> {
+export interface KpiChartProps extends Omit<ComponentProps<'div'>, 'children' | 'color'> {
   /** The values, oldest first. */
   data: number[];
   /** Which of the theme's roles the line is drawn in. */
@@ -373,28 +375,6 @@ export interface KpiChartProps extends Omit<ComponentProps<'svg'>, 'children' | 
 /** The box an inline chart is given, in pixels. */
 const INLINE_WIDTH = 128;
 const INLINE_HEIGHT = 56;
-/** The grid the line is drawn on. It is stretched to whatever size the chart is. */
-const GRID_WIDTH = 100;
-const GRID_HEIGHT = 40;
-
-const round = (value: number) => Number(value.toFixed(2));
-
-/** A smooth line through the points, as a path. */
-function linePath(points: [number, number][]): string {
-  if (points.length === 0) return '';
-  const [first, ...rest] = points;
-  if (!first) return '';
-  let path = `M${round(first[0])} ${round(first[1])}`;
-  rest.forEach((point, index) => {
-    const before = points[index] ?? point;
-    // Control points a third of the way along, level with each end, which
-    // rounds the corners without the line ever overshooting a value.
-    const reach = (point[0] - before[0]) / 3;
-    path += ` C${round(before[0] + reach)} ${round(before[1])} ${round(point[0] - reach)} ${round(point[1])} ${round(point[0])} ${round(point[1])}`;
-  });
-  return path;
-}
-
 /** The sparkline: the shape of the number over time, with no axis and no values. */
 function KpiChart({
   data,
@@ -407,56 +387,31 @@ function KpiChart({
   style,
   render,
   ...props
-}: KpiChartProps & RenderProp<'svg'>) {
+}: KpiChartProps & RenderProp<'div'>) {
   const slots = kpiVariants({ color });
-  const low = Math.min(...data);
-  const high = Math.max(...data);
-  const span = high - low || 1;
-  // A little room top and bottom, so the line's own thickness is not cut off
-  // at its highest and lowest values.
-  const pad = 3;
-  const points: [number, number][] = data.map((value, index) => [
-    data.length === 1 ? GRID_WIDTH / 2 : (index / (data.length - 1)) * GRID_WIDTH,
-    pad + (1 - (value - low) / span) * (GRID_HEIGHT - pad * 2),
-  ]);
-  const line = linePath(points);
-
+  const Sparkline = filled ? AreaSparkline : LineSparkline;
   return useRender({
-    defaultTagName: 'svg',
+    defaultTagName: 'div',
     render,
     props: mergeProps(
       {
-        role: 'img',
-        'aria-label': 'Trend',
-        viewBox: `0 0 ${GRID_WIDTH} ${GRID_HEIGHT}`,
-        preserveAspectRatio: 'none',
         className: slots.chart({ className }),
         style: {
-          height: height ?? (inline ? INLINE_HEIGHT : 56),
           ...(inline ? { width: INLINE_WIDTH, flex: 'none' } : null),
           ...style,
         },
         children: (
-          <>
-            {filled && line ? (
-              <path
-                d={`${line} L${GRID_WIDTH} ${GRID_HEIGHT} L0 ${GRID_HEIGHT} Z`}
-                fill="var(--pu-color)"
-                opacity="0.12"
-              />
-            ) : null}
-            <path
-              d={line}
-              fill="none"
-              stroke="var(--pu-color)"
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              // The grid is stretched to the chart's size. Without this the line
-              // would be stretched with it, thick across and thin up and down.
-              vectorEffect="non-scaling-stroke"
-            />
-          </>
+          <Sparkline
+            aria-label="Trend"
+            data={data}
+            dataKey={(value) => value}
+            color="var(--pu-color)"
+            height={height ?? INLINE_HEIGHT}
+            strokeWidth={strokeWidth}
+            curve="monotone"
+            interactive={false}
+            animate={false}
+          />
         ),
       },
       props

@@ -3399,7 +3399,11 @@ func (s *Store) ReplaceObservedResources(ctx context.Context, applicationID stri
 	if _, err := tx.ExecContext(ctx, `DELETE FROM application_resource_observations WHERE application_id=$1 AND source='kubernetes'`, applicationID); err != nil {
 		return err
 	}
+	var restarts int64
 	for _, item := range items {
+		if item.Identity.Kind == "Pod" {
+			restarts += item.HealthSummary.RestartCount
+		}
 		labels, err := json.Marshal(item.Labels)
 		if err != nil {
 			return err
@@ -3419,6 +3423,16 @@ func (s *Store) ReplaceObservedResources(ctx context.Context, applicationID stri
 		if _, err := tx.ExecContext(ctx, `INSERT INTO application_resource_observations(application_id,cluster_id,api_version,kind,namespace,name,uid,resource_version,labels,owner_uids,phase,readiness,source,observed_at,health_summary,topology_spec) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'kubernetes',NOW(),$13,$14) ON CONFLICT(application_id,cluster_id,api_version,kind,namespace,name) DO UPDATE SET uid=EXCLUDED.uid,resource_version=EXCLUDED.resource_version,labels=EXCLUDED.labels,owner_uids=EXCLUDED.owner_uids,phase=EXCLUDED.phase,readiness=EXCLUDED.readiness,source='kubernetes',observed_at=NOW(),health_summary=EXCLUDED.health_summary,topology_spec=EXCLUDED.topology_spec`, applicationID, item.Identity.ClusterID, item.Identity.APIVersion, item.Identity.Kind, item.Identity.Namespace, item.Identity.Name, item.UID, item.ResourceVersion, labels, owners, item.Phase, item.Readiness, healthSummary, topologySpec); err != nil {
 			return err
 		}
+	}
+	// Keep the latest observed gauge per UTC hour. Replaced pods reset their counters.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO pod_restart_history(application_id,hour_start,observed_at,restarts)
+		VALUES ($1,date_trunc('hour',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',now(),$2)
+		ON CONFLICT (application_id,hour_start) DO UPDATE SET observed_at=excluded.observed_at,restarts=excluded.restarts
+		WHERE pod_restart_history.observed_at < excluded.observed_at`, applicationID, restarts); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pod_restart_history WHERE application_id=$1 AND hour_start < now()-interval '8 days'`, applicationID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

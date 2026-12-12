@@ -21,10 +21,10 @@ export function syncState(node: TopologyNode, plan: PlanRecord | null, operation
     }
     if (operation?.progress?.completed?.some((id) => identityKey(id) === key)) return "applied"
   }
-  if (observed(node)) return "observed"
   if (plan?.status === "applied" && node.uid) return "synced"
   const change = plan?.plan.changes.find((change) => identityKey(change.identity) === key)
   if (change && ["current", "failed"].includes(plan?.status ?? "")) return change.kind
+  if (observed(node)) return "observed"
   if (plan?.status === "current" && node.uid) return "synced"
   return "unknown"
 }

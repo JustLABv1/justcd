@@ -234,6 +234,19 @@ func (s *Server) updateNamespaceBinding(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"namespace": namespace, "credentialId": input.CredentialID})
 }
 
+func (s *Server) connectionSummary(w http.ResponseWriter, r *http.Request) {
+	workspace := r.URL.Query().Get("workspaceId")
+	if !s.requireWorkspaceRole(w, r, workspace, "viewer") {
+		return
+	}
+	data, err := s.Store.ConnectionSummary(r.Context(), workspace)
+	if err != nil {
+		writeStoreError(w, "could not load connection summary")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
 func (s *Server) testGitSource(w http.ResponseWriter, r *http.Request) {
 	if !s.securityLimit(w, r, "credential-test", currentUser(r).ID, 10, time.Minute) {
 		return
@@ -247,18 +260,29 @@ func (s *Server) testGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Git source not found")
 		return
 	}
+	started := time.Now()
 	checkout, err := gitops.Fetch(r.Context(), s.Store, s.EncryptionKey, source, "HEAD")
 	if err != nil {
+		if r.Context().Err() == nil {
+			if saveErr := s.Store.RecordGitTest(r.Context(), workspaceID, source.ID, "", false, started); saveErr != nil {
+				writeStoreError(w, "could not save failed Git test")
+				return
+			}
+		}
 		writeClassifiedError(w, http.StatusUnprocessableEntity, "Git source connection failed", apiErrorMetadata{
 			code:           "git.connection_failed",
 			category:       "git",
 			retryable:      true,
 			remediation:    "Check the repository URL, selected revision, credentials, and Git provider availability.",
-			remediationURL: "/settings/connections",
+			remediationURL: "/workspaces/" + url.PathEscape(workspaceID) + "/connections/git-sources?sourceId=" + url.QueryEscape(source.ID),
 		}, nil)
 		return
 	}
 	defer checkout.Close()
+	if err := s.Store.RecordGitTest(r.Context(), workspaceID, source.ID, checkout.Commit, true, started); err != nil {
+		writeStoreError(w, "could not save Git test")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "commit": checkout.Commit})
 }
 

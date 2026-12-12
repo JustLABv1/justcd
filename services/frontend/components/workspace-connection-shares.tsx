@@ -1,6 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
+import { useConnections } from "./connections/summary"
+import { Input } from "@/components/panelui/input"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
 import { FormSelect } from "@/components/form-select"
@@ -35,6 +38,8 @@ export function WorkspaceConnectionShares({
   offerOpen: boolean
   onOfferOpenChange: (open: boolean) => void
 }) {
+  const { data, refresh } = useConnections()
+  const [query,setQuery] = useState("")
   const toast = useToast()
   const [shares, setShares] = useState<WorkspaceConnectionShare[]>([])
   const [kind, setKind] = useState<ShareKind>(clusters.some((item) => item.workspaceId === workspace.id) ? "cluster" : "git-source")
@@ -78,6 +83,7 @@ export function WorkspaceConnectionShares({
       setResourceId("")
       setTargetWorkspaceId("")
       onOfferOpenChange(false)
+      refresh()
       await loadShares()
     } catch (cause) {
       toast.error(errorMessage(cause), cause)
@@ -94,6 +100,7 @@ export function WorkspaceConnectionShares({
         body: JSON.stringify({ workspaceId: workspace.id }),
       })
       toast.success(accept ? "Connection accepted." : "Connection offer declined.")
+      refresh()
       await loadShares()
     } catch (cause) {
       toast.error(errorMessage(cause), cause)
@@ -107,6 +114,7 @@ export function WorkspaceConnectionShares({
     try {
       await api(`/api/v1/workspace-connection-shares/${encodeURIComponent(share.id)}?workspaceId=${encodeURIComponent(workspace.id)}`, { method: "DELETE" })
       toast.success("Access revoked.")
+      refresh()
       await loadShares()
     } catch (cause) {
       toast.error(errorMessage(cause), cause)
@@ -123,6 +131,7 @@ export function WorkspaceConnectionShares({
         body: JSON.stringify({ workspaceId: workspace.id, credentialId: (credentialSelection[share.id] ?? share.credentialId) || null }),
       })
       toast.success("Workspace-specific Git credential saved.")
+      refresh()
       await loadShares()
     } catch (cause) {
       toast.error(errorMessage(cause), cause)
@@ -136,6 +145,13 @@ export function WorkspaceConnectionShares({
     const pendingForThisWorkspace = !outgoing && share.status === "pending"
     const canRevoke = (outgoing || share.status === "accepted") && canOffer && share.status !== "revoked" && share.status !== "declined"
     const currentCredential = credentialSelection[share.id] ?? share.credentialId ?? ""
+    const received = !outgoing && share.status === "accepted"
+    const git = share.kind === "git-source"
+    const access = data?.clusters[share.resourceId]
+    const test = data?.git[share.resourceId]?.tests[0]
+    const next = git ? (test?.status === "ok" ? "Last test passed" : test ? "Test failed" : "Test required")
+      : !access ? "Review access" : access.online === false ? "Agent offline" : !access.bindings.length ? "Grant namespace access"
+      : access.bindings.every(b => b.result === "passed") ? "Namespace checks passed" : "Review permissions"
     const savedCredentialName = ownGitCredentials.find((item) => item.id === share.credentialId)?.name
     const actions = pendingForThisWorkspace && canOffer
       ? <div className="flex shrink-0 items-center gap-2"><Button size="sm" variant="outline" aria-label={`Decline offer of ${share.resourceName}`} disabled={busyId !== ""} loading={busyId === share.id} onClick={() => void decide(share, false)}>Decline</Button><Button size="sm" aria-label={`Accept offer of ${share.resourceName}`} disabled={busyId !== ""} loading={busyId === share.id} onClick={() => void decide(share, true)}>Accept</Button></div>
@@ -146,21 +162,26 @@ export function WorkspaceConnectionShares({
       key={share.id}
       icon={<HugeiconsIcon icon={share.kind === "cluster" ? ServerStack01Icon : GitBranchIcon} strokeWidth={1.8} className="size-4" />}
       title={share.resourceName}
-      badges={<><Badge size="sm"  variant="outline">{share.kind === "cluster" ? "Kubernetes cluster" : "Git source"}</Badge><Badge size="sm"  variant={share.status === "accepted" ? "success" : share.status === "pending" ? "warning" : share.status === "declined" || share.status === "revoked" ? "destructive" : "outline"} className="capitalize">{share.status}</Badge></>}
-      meta={<><p className="truncate text-sm">{outgoing ? `Offered to ${share.targetWorkspaceName}` : `Shared by ${share.ownerWorkspaceName}`}{share.repositoryUrl ? ` · ${share.repositoryUrl}` : ""}</p><p className="mt-0.5 text-sm">{share.kind === "git-source" ? outgoing ? "Recipient must provide its own Git credential after accepting." : share.status === "accepted" ? `Workspace credential: ${savedCredentialName ?? "not configured"}` : "Credential access is not included." : "Kubernetes credentials are never included in cluster shares."}</p></>}
+      badges={<><Badge size="sm"  variant="outline">{share.kind === "cluster" ? "Kubernetes cluster" : "Git source"}</Badge><Badge size="sm"  variant={share.status === "accepted" ? "outline" : share.status === "pending" ? "warning" : share.status === "declined" || share.status === "revoked" ? "destructive" : "outline"} className="capitalize">{share.status}</Badge></>}
+      meta={<><p className="text-sm [overflow-wrap:anywhere]">{outgoing ? `Offered to ${share.targetWorkspaceName}` : `Shared by ${share.ownerWorkspaceName}`}{share.repositoryUrl ? ` · ${share.repositoryUrl}` : ""}</p><p className="mt-0.5 text-sm">{share.kind === "git-source" ? outgoing ? "Private repositories require a credential from the receiving workspace." : share.status === "accepted" ? `Workspace credential: ${savedCredentialName ?? "none · public access only"}` : "Credential access is not included." : "Kubernetes credentials are never included in cluster shares."}</p></>}
       actions={actions}
     >
-      {!outgoing && share.status === "accepted" && share.kind === "git-source" && canOffer && <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><FormField label="Credential owned by this workspace" htmlFor={`shared-git-credential-${share.id}`} hint="Choose a private credential or leave blank for a public repository."><FormSelect id={`shared-git-credential-${share.id}`} value={currentCredential} onValueChange={(value) => setCredentialSelection((current) => ({ ...current, [share.id]: value }))} emptyOption="Public repository / no credential" items={ownGitCredentials.map((item) => ({ value: item.id, label: item.name }))} /></FormField><Button size="sm" variant="outline" aria-label={`Save credential for ${share.resourceName}`} disabled={busyId !== "" || currentCredential === (share.credentialId ?? "")} loading={busyId === share.id} onClick={() => void saveGitCredential(share)}>Save credential</Button></div>}
+      {received && <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge variant={next.endsWith("passed") ? "success" : "warning"}>{next}</Badge>
+        <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/workspaces/${workspace.id}/connections/${git ? "git-sources?sourceId=" : "clusters?clusterId="}${share.resourceId}`} />}>{git ? "Review and test repository" : "Manage namespace access"}</Button>
+      </div>}
+      {received && git && canOffer && <Disclosure className="mt-3" summary="Configure Git access"><div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><FormField label="Credential owned by this workspace" htmlFor={`shared-git-credential-${share.id}`} hint="Choose a private credential or leave blank for a public repository."><FormSelect id={`shared-git-credential-${share.id}`} value={currentCredential} onValueChange={(value) => setCredentialSelection((current) => ({ ...current, [share.id]: value }))} emptyOption="Public repository / no credential" items={ownGitCredentials.map((item) => ({ value: item.id, label: item.name }))} /></FormField><Button size="sm" variant="outline" aria-label={`Save credential for ${share.resourceName}`} disabled={busyId !== "" || currentCredential === (share.credentialId ?? "")} loading={busyId === share.id} onClick={() => void saveGitCredential(share)}>Save credential</Button></div></Disclosure>}
     </ConnectionRow>
   }
 
   const canOffer = workspace.role === "owner"
+  const visible = shares.filter(share => [share.resourceName,share.ownerWorkspaceName,share.targetWorkspaceName,share.status,share.kind].join(" ").toLowerCase().includes(query.toLowerCase().trim()))
   const groups = [
-    { title: "Incoming offers", description: "Another workspace is offering access. An owner of this workspace must accept or decline.", items: shares.filter((item) => item.ownerWorkspaceId !== workspace.id && item.status === "pending") },
-    { title: "Shared with this workspace", description: "Connections this workspace has accepted. Configure private credentials here when needed.", items: shares.filter((item) => item.ownerWorkspaceId !== workspace.id && item.status === "accepted") },
-    { title: "Shared with other workspaces", description: "Connections owned by this workspace that have been offered or accepted elsewhere.", items: shares.filter((item) => item.ownerWorkspaceId === workspace.id && ["pending", "accepted"].includes(item.status)) },
+    { title: "Incoming offers", description: "Another workspace is offering access. An owner of this workspace must accept or decline.", items: visible.filter((item) => item.ownerWorkspaceId !== workspace.id && item.status === "pending") },
+    { title: "Shared with this workspace", description: "Connections this workspace has accepted. Configure private credentials here when needed.", items: visible.filter((item) => item.ownerWorkspaceId !== workspace.id && item.status === "accepted") },
+    { title: "Shared with other workspaces", description: "Connections owned by this workspace that have been offered or accepted elsewhere.", items: visible.filter((item) => item.ownerWorkspaceId === workspace.id && ["pending", "accepted"].includes(item.status)) },
   ]
-  const history = shares.filter((item) => ["declined", "revoked"].includes(item.status))
+  const history = visible.filter((item) => ["declined", "revoked"].includes(item.status))
   return <div className="space-y-6">
     <AppDialog open={offerOpen} onOpenChange={onOfferOpenChange} busy={busyId === "offer"} title="Offer a connection" description="The receiving workspace owner must accept. Credentials stay private.">
       <form className="space-y-4" onSubmit={(event) => void offer(event)}>
@@ -173,10 +194,10 @@ export function WorkspaceConnectionShares({
       </form>
     </AppDialog>
 
-    <InventoryPanel title="Shared connections" description="Git sources and clusters can be shared between workspaces. Credentials are never included." count={shares.length}>
+    <InventoryPanel title="Shared connections" description="Git sources and clusters can be shared between workspaces. Credentials are never included." count={visible.length} toolbar={<Input className="max-w-sm" aria-label="Search shares" placeholder="Search connections, workspaces or status…" value={query} onChange={event => setQuery(event.target.value)} />}>
       {loading ? <div role="status" aria-label="Loading shared connections" className="space-y-3 p-5"><Skeleton className="h-14 rounded-lg" /><Skeleton className="h-14 rounded-lg" /></div>
         : error != null ? <div className="p-5"><LoadErrorNotice error={error} title="Could not load shared connections" onRetry={() => { setLoading(true); void loadShares() }} /></div>
-        : shares.length === 0 ? <EmptyState title="No shared connections yet" description={canOffer ? "Offer a Git source or cluster to another workspace. Its owner must accept, and credentials stay private." : "Ask a workspace owner to offer a connection or accept an incoming offer. Credentials stay private."} />
+        : query && !visible.length ? <p className="text-sm text-muted-foreground">No matching connections.</p> : shares.length === 0 ? <EmptyState title="No shared connections yet" description={canOffer ? "Offer a Git source or cluster to another workspace. Its owner must accept, and credentials stay private." : "Ask a workspace owner to offer a connection or accept an incoming offer. Credentials stay private."} />
         : <div className="space-y-6">
           {groups.every((group) => group.items.length === 0) && <EmptyState title="No active shared connections" description="Previous offers and revoked access are recorded below. New offers require an owner to accept them." />}
           {groups.filter((group) => group.items.length > 0).map((group) => <section key={group.title} aria-label={group.title}>

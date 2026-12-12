@@ -15,6 +15,8 @@ import { RepositoryConfigurations } from "@/components/repository-configurations
 import { useToast } from "@/components/toast-provider"
 import { api, apiPost } from "@/lib/api"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { Disclosure } from "@/components/ui/collapsible"
+import { LinkedApps, useConnections } from "@/components/connections/summary"
 import { gitSourceHealth } from "@/lib/connection-health"
 import type { Credential, GitSource, Workspace } from "@/lib/types"
 import {
@@ -31,7 +33,7 @@ import {
 } from "@/components/settings/shared"
 
 type WebhookInfo = { configured: boolean; webhookUrl: string; managedByOwner?: boolean }
-type TestResult = { status: "ok"; commit: string; testedAt: string } | { status: "failed" }
+type TestResult = { status: "ok"; commit: string; testedAt: string } | { status: "failed"; testedAt: string }
 
 export function GitSourcePanel({
   workspace,
@@ -57,6 +59,21 @@ export function GitSourcePanel({
   const [testingSourceId, setTestingSourceId] = useState("")
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
   const { applications } = useWorkspace()
+  const { data, refresh } = useConnections()
+  const [query, setQuery] = useState("")
+  const [filter, setFilter] = useState("all")
+  const [target, setTarget] = useState(() => typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("sourceId"))
+  function lastTest(id: string) {
+    const saved = data?.git[id]?.tests[0]
+    const local = testResults[id]
+    return saved && (!local || Date.parse(saved.testedAt) >= Date.parse(local.testedAt)) ? saved : local
+  }
+  const visible = sources.filter(source => {
+    const match = [source.name, source.repositoryUrl, source.ownerWorkspaceName, credentials.find(c => c.id === source.credentialId)?.name].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+    return match && (!target || target === source.id) && (filter === "all" || (filter === "failed"
+      ? lastTest(source.id)?.status === "failed" || gitSourceHealth(source, applications).level === "critical"
+      : filter === "shared" ? source.shared : !source.shared))
+  })
 
   async function test(source: GitSource) {
     setTestingSourceId(source.id)
@@ -67,8 +84,9 @@ export function GitSourcePanel({
         (result) => setTestResults((current) => ({ ...current, [source.id]: { status: "ok", commit: result.commit, testedAt: new Date().toISOString() } })),
         `Testing ${source.name}…`
       )
-      if (!ok) setTestResults((current) => ({ ...current, [source.id]: { status: "failed" } }))
+      if (!ok) setTestResults((current) => ({ ...current, [source.id]: { status: "failed", testedAt: new Date().toISOString() } }))
     } finally {
+      refresh()
       setTestingSourceId("")
     }
   }
@@ -78,19 +96,26 @@ export function GitSourcePanel({
       <InventoryPanel
         title="Connected repositories"
         description={isOwner ? "Repositories available to this workspace. Configure branch discovery below to manage applications from Git." : "Repositories available to this workspace. Only workspace owners can change these connections."}
-        count={sources.length}
+        count={visible.length}
+        toolbar={<div className="flex flex-wrap gap-2">
+          <Input className="min-w-0 flex-1 basis-52" aria-label="Search repositories" placeholder="Search repositories or credentials…" value={query} onChange={event => { setTarget(null); setQuery(event.target.value) }} />
+          <div className="w-44"><FormSelect ariaLabel="Repository filter" value={filter} onValueChange={value => { setTarget(null); setFilter(value) }} items={[{value:"all",label:"All repositories"},{value:"failed",label:"Needs attention"},{value:"shared",label:"Shared"},{value:"private",label:"Private"}]} /></div>
+          {target && <Button variant="outline" onClick={() => setTarget(null)}>Show all</Button>}
+        </div>}
       >
-        {sources.length ? (
+        {sources.length && !visible.length ? <p className="py-4 text-sm text-muted-foreground">No matching repositories.</p> : sources.length ? (
           <ul className="space-y-3">
-            {sources.map((source) => {
-              const result = testResults[source.id]
+            {visible.map((source) => {
+              const result = lastTest(source.id)
+              const info = data?.git[source.id]
               const own = !source.shared && source.workspaceId === workspace.id
-              // What applications report about this repository; a test run in this session is newer and wins.
+              // A HEAD test and the revision used by an app can have different outcomes.
               const health = gitSourceHealth(source, applications)
-              const unreachable = health.level === "critical" && result?.status !== "ok"
+              const unreachable = health.level === "critical"
               const properties = [
                 source.shared ? `Shared by ${source.ownerWorkspaceName ?? "another workspace"}` : "Private to this workspace",
-                source.credentialId ? "Credential configured" : "No credential (public repository)",
+                source.credentialId ? credentials.find(c => c.id === source.credentialId)?.name ?? "Credential configured" : "No credential",
+                ...(info?.webhook == null ? [] : [info.webhook ? "Push webhook configured" : "No dedicated push webhook"]),
               ].join(" · ")
               return (
                 <ConnectionRow
@@ -100,14 +125,14 @@ export function GitSourcePanel({
                   subtitle={source.repositoryUrl}
                   badges={
                     <>
-                      {result?.status === "ok" && <Badge size="sm" variant="success" dot>Reachable · HEAD {result.commit.slice(0, 8)}</Badge>}
+                      {result?.status === "ok" && <Badge size="sm" variant="success" dot>Test passed · HEAD {result.commit.slice(0, 8)}</Badge>}
                       {result?.status === "failed" && <Badge size="sm" variant="destructive" dot>Last test failed</Badge>}
                       {!result && unreachable && <Badge size="sm" variant="destructive" dot>Unreachable</Badge>}
                     </>
                   }
                   meta={<>
                     <span>{properties}</span>
-                    {result?.status === "ok" && <span> · Last tested {new Date(result.testedAt).toLocaleString()}</span>}
+                    {result && <span> · Last tested {new Date(result.testedAt).toLocaleString()}</span>}
                     {unreachable && <p role="alert" className="mt-1 break-words text-sm text-destructive">{health.detail.charAt(0).toUpperCase() + health.detail.slice(1).replace(/\.$/, "")} · {health.affectedApplications.length} application{health.affectedApplications.length === 1 ? "" : "s"} affected</p>}
                   </>}
                   actions={
@@ -149,7 +174,18 @@ export function GitSourcePanel({
                       ]}
                     />
                   }
-                />
+                >
+                  <div className="space-y-2">
+                    <LinkedApps apps={data?.apps.filter(app => app.sourceId === source.id)} />
+                    {!!info?.tests.length && <Disclosure summary={`Recent checks (${info.tests.length})`}>
+                      <ol className="max-h-56 divide-y overflow-auto">{info.tests.map(test =>
+                        <li key={test.testedAt} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                          <Badge variant={test.status === "ok" ? "success" : "destructive"}>{test.status === "ok" ? "HEAD " + test.commit.slice(0,8) : "Failed"}</Badge>
+                          <time dateTime={test.testedAt}>{new Date(test.testedAt).toLocaleString()}</time>
+                        </li>)}</ol>
+                    </Disclosure>}
+                  </div>
+                </ConnectionRow>
               )
             })}
           </ul>
@@ -168,8 +204,8 @@ export function GitSourcePanel({
         )}
       </InventoryPanel>
       <RepositoryConfigurations key={workspace.id} workspace={workspace} sources={sources} />
-      {webhookSource && <PushWebhookDialog source={webhookSource} workspace={workspace} action={action} onClose={() => setWebhookSource(null)} />}
-      {editing && <EditGitSourceDialog source={editing} workspace={workspace} credentials={credentials} action={action} onClose={() => setEditing(null)} onSaved={onUpdated} />}
+      {webhookSource && <PushWebhookDialog source={webhookSource} workspace={workspace} action={action} onClose={() => { setWebhookSource(null); refresh() }} />}
+      {editing && <EditGitSourceDialog source={editing} workspace={workspace} credentials={credentials} action={action} onClose={() => setEditing(null)} onSaved={value => { onUpdated(value); setTestResults({}); refresh() }} />}
     </div>
   )
 }

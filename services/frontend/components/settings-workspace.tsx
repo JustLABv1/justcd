@@ -12,6 +12,8 @@ import { Badge } from "@/components/panelui/badge"
 import { ScopeBadge, SettingsLayout, type SettingsNavGroup } from "@/components/settings/layout"
 import { useToast } from "@/components/toast-provider"
 import { api, errorMessage } from "@/lib/api"
+import { ConnectionProvider } from "./connections/summary"
+import { ConnectionsOverview } from "./connections/overview"
 import { workspaceConnectionSections } from "@/components/connections/sections"
 import { WorkspaceConnectionShares } from "@/components/workspace-connection-shares"
 import { ClusterPanel } from "@/components/settings/cluster-panel"
@@ -37,7 +39,7 @@ import type {
   User,
 } from "@/lib/types"
 
-const workspaceSections = ["git-sources", "clusters", "namespaces", "credentials", "shares"]
+const workspaceSections = ["overview", "git-sources", "clusters", "namespaces", "credentials", "shares"]
 
 const navGroups = [
   { title: "Instance", ids: ["maintenance", "ai", "justscan"] },
@@ -55,6 +57,7 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
   const requestedSection = sectionOverride ?? pathname.split("/")[2] ?? ""
   const section = workspaceScoped && requestedSection === "namespaces" ? "clusters" : requestedSection
   const sections = [
+    { id: "overview", title: "Overview", description: "Connection health and recent checks" },
     { id: "git-sources", title: "Git sources", description: "Repositories this workspace deploys from" },
     { id: "clusters", title: "Kubernetes", description: "Cluster connections and namespace access" },
     { id: "namespaces", title: "Namespace access", description: "Namespaces this workspace can deploy to" },
@@ -115,13 +118,13 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
         : { items: [] as Cluster[] }
       setClusters(clusterList.items)
       const requestedClusterId = new URLSearchParams(window.location.search).get("clusterId")
-      const initialCluster = clusterList.items.find((item) => item.id === requestedClusterId) ?? clusterList.items[0]
+      const initialCluster = clusterList.items.find((item) => item.id === requestedClusterId) ?? (requestedSection === "namespaces" ? clusterList.items[0] : undefined)
       if (initialCluster) setClusterId(initialCluster.id)
     }
     loadBase()
       .catch((cause) => setError("base", cause))
       .finally(() => setLoading(false))
-  }, [fixedWorkspaceId, workspaceScoped, ticks.base, setError])
+  }, [fixedWorkspaceId, workspaceScoped, ticks.base, setError, requestedSection])
 
   useEffect(() => {
     if (!workspaceScoped && workspaceSections.includes(section) && !loading) {
@@ -181,6 +184,12 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
       document.getElementById("namespace-access")?.scrollIntoView({ block: "start" })
     }
   }, [workspaceScoped, requestedSection, clusterId, loading, scopeLoading, bindingsLoading])
+
+  useEffect(() => {
+    if (section !== "clusters" || loading || scopeLoading) return
+    const id = new URLSearchParams(location.search).get("clusterId")
+    if (id) document.getElementById("cluster-" + id)?.scrollIntoView({block:"start"})
+  }, [section, loading, scopeLoading])
 
   const workspace = useMemo(() => workspaces.find((item) => item.id === workspaceId), [workspaces, workspaceId])
   const globalKubeCredentials = credentials.filter((item) => !item.workspaceId && ["kubernetes-token", "kubeconfig"].includes(item.kind))
@@ -278,6 +287,7 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
 
   const navGroupsForArea: SettingsNavGroup[] = workspaceScoped && fixedWorkspaceId
     ? [
+        { items: [{ id: "overview", label: "Overview", href: sectionHref("overview") }] },
         { label: "Sources & targets", items: workspaceConnectionSections.filter((item) => item.id === "git-sources" || item.id === "clusters").map((item) => ({ id: item.id, label: item.title, href: `/workspaces/${fixedWorkspaceId}/connections/${item.id}` })) },
         { label: "Security & access", items: workspaceConnectionSections.filter((item) => item.id === "credentials" || item.id === "shares").map((item) => ({ id: item.id, label: item.title, href: `/workspaces/${fixedWorkspaceId}/connections/${item.id}` })) },
       ]
@@ -311,8 +321,9 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
                 {section === "maintenance" && user?.isAdmin && <MaintenancePanel />}
                 {section === "access" && user?.isAdmin && <AccessPanel />}
                 {workspaceScoped && workspace && scopeLoading && <SectionSkeleton label="Loading workspace connections" />}
+                {workspaceScoped && workspace && section === "overview" && !scopeLoading && <ConnectionsOverview workspaceId={workspace.id} sources={sources} clusters={clusters} credentials={credentials} />}
                 {workspaceScoped && workspace && section === "credentials" && !scopeLoading && (
-                  <CredentialPanel
+                  <CredentialPanel sources={sources} clusters={clusters}
                     key={workspaceId}
                     workspace={workspace}
                     user={user}
@@ -411,7 +422,7 @@ export function SettingsWorkspace({ fixedWorkspaceId, sectionOverride }: { fixed
       navLabel={workspaceScoped ? "Connection sections" : "Instance settings sections"}
       actions={headerAction}
     >
-      {body}
+      {fixedWorkspaceId ? <ConnectionProvider key={fixedWorkspaceId} workspaceId={fixedWorkspaceId} section={section}>{body}</ConnectionProvider> : body}
     </SettingsLayout>
   )
 }

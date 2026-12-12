@@ -152,6 +152,7 @@ func (s *Server) routes() {
 	s.Mux.Handle("POST /api/v1/repository-configurations", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.createRepositoryConfiguration))))
 	s.Mux.Handle("PUT /api/v1/repository-configurations/{repositoryID}", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.updateRepositoryConfiguration))))
 	s.Mux.Handle("POST /api/v1/repository-configurations/{repositoryID}/reconcile", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.reconcileRepositoryConfiguration))))
+	s.Mux.Handle("GET /api/v1/connection-summary", s.requireAuth(http.HandlerFunc(s.connectionSummary)))
 	s.Mux.Handle("GET /api/v1/git-sources", s.requireAuth(http.HandlerFunc(s.listGitSources)))
 	s.Mux.Handle("GET /api/v1/publishing/profiles/{profileID}/versions", s.requireAuth(http.HandlerFunc(s.listPublishingProfileVersions)))
 	s.Mux.Handle("POST /api/v1/applications/{applicationID}/build-setup/preview", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.previewBuildSetup))))

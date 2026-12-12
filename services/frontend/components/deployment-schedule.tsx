@@ -169,7 +169,7 @@ export function ScheduledOperationActions({ operation, canOverride, canCancel, o
   if (operation.status !== "queued") return null
   const restricted = Boolean(operation.scheduleDeferred && !operation.scheduleOverrideReason)
   const actions = <>
-    {canCancel && <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void cancel()}>Cancel queued apply</Button>}
+    {canCancel && <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void cancel()}>Cancel queued sync</Button>}
     {canOverride && !operation.scheduleOverrideReason && Boolean(operation.waitingReasons?.length) && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setError(null); setOpen(true) }}>Emergency override</Button>}
   </>
   return <div className="space-y-3 text-sm">

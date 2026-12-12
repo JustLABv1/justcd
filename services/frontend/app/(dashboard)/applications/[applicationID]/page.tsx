@@ -5,6 +5,7 @@ import { isPublishingInProgress } from "@/lib/publishing-status"
 import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { AIAssistant } from "@/components/ai-assistant"
+import { scheduleHold } from "@/lib/run-progress"
 import { DeploymentScheduleNotice } from "@/components/deployment-schedule-notice"
 import { DeploymentSchedulePanel, ScheduledOperationActions } from "@/components/deployment-schedule"
 import { SettingsSection } from "@/components/settings/settings-section"
@@ -288,6 +289,7 @@ export default function ApplicationDetailPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applicationID, loading])
 
+  const heldSync = operations.some(op => op.type !== "resource_action" && scheduleHold(op))
   const changesInProgress = backgroundTasks.tasks.some(taskPending) || operations.some((operation) => operation.type !== "resource_action" && (operation.status === "queued" || operation.status === "running"))
   const hasPendingOperation = operations.some((operation) => operation.status === "queued" || operation.status === "running")
   const activePlanId = activePlan?.id
@@ -877,8 +879,9 @@ export default function ApplicationDetailPage() {
             ...(application.labels?.["justcd.io/published"] === "true" && canDeploy ? [{ id: "publishing", label: "Publishing" }] : []),
             { id: "pull-requests", label: "Pull requests" },
             { id: "settings", label: "Settings" },
-          ].map((tab) => <TabsTrigger key={tab.id} value={tab.id} className={(tab.id === "publishing" && publishingInProgress) || (tab.id === "changes" && changesInProgress) ? "text-primary" : undefined}>
-            {tab.label}{tab.id === "changes" && changesInProgress && <Badge variant="info" size="sm"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />Running</Badge>}{tab.id === "publishing" && publishingInProgress && <Badge variant="info" size="sm"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />In progress</Badge>}{tab.count !== undefined && <TabsBadge>{tab.count}</TabsBadge>}
+          ].map((tab) => <TabsTrigger key={tab.id} value={tab.id} className={(tab.id === "publishing" && publishingInProgress) || (tab.id === "changes" && changesInProgress && !heldSync) ? "text-primary" : undefined}>
+            {tab.label}{tab.id === "changes" && heldSync && <Badge variant="warning" size="sm">Queued</Badge>}
+            {tab.id === "changes" && changesInProgress && !heldSync && <Badge variant="info" size="sm"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />Running</Badge>}{tab.id === "publishing" && publishingInProgress && <Badge variant="info" size="sm"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />In progress</Badge>}{tab.count !== undefined && <TabsBadge>{tab.count}</TabsBadge>}
           </TabsTrigger>)}
         </TabsList>}
 

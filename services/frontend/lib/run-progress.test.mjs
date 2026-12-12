@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { planRunProgress, syncRunProgress, planTaskHasOperation } from "./run-progress.ts"
+import { planLifecycleProgress, planRunProgress, syncRunProgress, planTaskHasOperation } from "./run-progress.ts"
 
 const identity = (name) => ({ clusterId: "cluster", apiVersion: "v1", kind: "ConfigMap", namespace: "demo", name })
 const change = (kind, name) => ({ kind, identity: identity(name) })
@@ -109,4 +109,22 @@ test("unrelated syncs cannot hide new, failed, or incomplete plan work", () => {
   assert.equal(planTaskHasOperation({ ...task, kind: "approval" }, matching), false)
   assert.equal(planTaskHasOperation(task, [{ ...matching[0], applicationId: "other-app" }]), false)
   assert.equal(planTaskHasOperation(task, [{ ...matching[0], type: "resource_action" }]), false)
+})
+
+
+test("a deferred sync shows the blocking rule and suppresses the consumed plan deadline", () => {
+  const queued = { ...operation(undefined, "queued"), scheduleDeferred: true, waitingReasons: ["Workspace: deployment freeze — Release pause"] }
+  const view = (op) => planLifecycleProgress({
+    plan: { ...plan, status: "current", createdAt: op.startedAt, expiresAt: op.startedAt },
+    operation: op, required: 0, approved: 0, expired: true,
+  }).stages
+  const stages = view(queued)
+  assert.equal(stages[0].deadline, undefined)
+  assert.equal(stages[0].badge, undefined)
+  const sync = stages.find(stage => stage.id === "apply")
+  assert.equal(sync.caption, "Deployment freeze")
+  assert.equal(sync.details[0].value, "No start time available")
+  const window = view({ ...queued, waitingReasons: ["Application: outside maintenance windows"], nextAllowedAt: queued.startedAt })
+  assert.equal(window.find(stage => stage.id === "apply").caption, "Outside maintenance window")
+  assert.equal(view({ ...queued, scheduleOverrideReason: "Recovery" }).find(stage => stage.id === "apply").caption, "Waiting to start")
 })

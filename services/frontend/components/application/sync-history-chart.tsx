@@ -1,7 +1,11 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { BarChart } from "@/components/panelui/bar-chart"
+import { BarChart } from "@/components/charts/bar-chart"
+import { Bar } from "@/components/charts/bar"
+import { BarXAxis } from "@/components/charts/bar-x-axis"
+import { YAxis } from "@/components/charts/y-axis"
+import { ChartTooltip, TooltipContent as ChartContent } from "@/components/charts/tooltip"
+import { Legend, LegendItem, LegendMarker, LegendLabel } from "@/components/charts/legend"
 import { Button } from "@/components/panelui/button"
 import { Card } from "@/components/panelui/card"
 import { Tabs } from "@/components/panelui/tabs"
@@ -18,24 +22,6 @@ const config = {
   failed: { label: "Failed", color: "var(--destructive)" },
   cancelled: { label: "Cancelled", color: "var(--warning)" },
   active: { label: "Active", color: "var(--info)" },
-}
-// The plot reserves a box from width ÷ height, so a fixed ratio makes wide cards
-// very tall. Aim for a steady plot height instead.
-const PLOT_HEIGHT = 260
-
-function useAspectRatio(plotHeight = PLOT_HEIGHT) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [ratio, setRatio] = useState(2)
-  useEffect(() => {
-    const node = ref.current
-    if (!node) return
-    const read = () => setRatio(Math.min(6, Math.max(1.5, node.clientWidth / plotHeight)))
-    read()
-    const observer = new ResizeObserver(read)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [plotHeight])
-  return { ref, ratio }
 }
 const outcomes = ["succeeded", "failed", "cancelled", "active"] as const
 
@@ -72,7 +58,6 @@ export function SyncHistoryChartView({
   className?: string
 }) {
   const { result, range, setRange, retry } = state
-  const { ref: plotRef, ratio } = useAspectRatio(plotHeight)
   const history = result.history
   const totals = history ? summarizeSyncHistory(history) : null
   const showData = !result.loading && !result.error && Boolean(totals && totals.total > 0)
@@ -97,6 +82,10 @@ export function SyncHistoryChartView({
     )
     return `${start.toLocaleString()} – ${end.toLocaleTimeString()}`
   }
+  const buckets = history?.buckets.map((bucket) => ({
+    ...bucket,
+    description: [bucketLabel(bucket.startedAt), ...outcomes.map((key) => `${config[key].label}: ${bucket[key]}`)].join(". "),
+  })) ?? []
   return (
     <Card size="sm" className={`min-w-0 ${className ?? ""}`}>
       <Card.Header className="flex flex-wrap items-start gap-3">
@@ -126,17 +115,14 @@ export function SyncHistoryChartView({
         </Card.Action>
       </Card.Header>
       <Card.Content>
-      <div ref={plotRef} className="space-y-4">
+      <div className="space-y-4">
       {showData && (
-        <ul aria-label="Run outcomes" className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {/* Only outcomes that happened in this period; an always-present "Failed: 0" entry is noise. */}
-          {outcomes.filter((outcome) => totals?.[outcome]).map((outcome) => (
-            <li key={outcome} className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full" style={{ background: config[outcome].color }} aria-hidden="true" />
-              {config[outcome].label}
-            </li>
-          ))}
-        </ul>
+        <Legend className="flex-row flex-wrap gap-x-3 gap-y-1" items={outcomes.filter(key => totals?.[key]).map(key => ({ ...config[key], value: totals?.[key] ?? 0 }))}>
+          <LegendItem className="flex cursor-default items-center gap-1.5 p-0">
+            <LegendMarker className="size-1.5" />
+            <LegendLabel className="text-xs text-muted-foreground" />
+          </LegendItem>
+        </Legend>
       )}
       {result.loading ? (
         <Skeleton className="h-56 w-full motion-reduce:animate-none" />
@@ -162,18 +148,27 @@ export function SyncHistoryChartView({
         </div>
       ) : (
         history && (
-          <div className="px-2 pt-4">
-            <BarChart aspectRatio={ratio} data={history.buckets} xDataKey="startedAt" stacked barWidth={28} barGap={0.24}
-              yDomain={[0, max]} animationDuration={0} domainDuration={0}
-              label={`Sync and rollback outcomes over the last ${label}`}
-              labelForDatum={(datum) => `${bucketLabel(String(datum.startedAt))}. ${outcomes.map(outcome => `${config[outcome].label}: ${datum[outcome]}`).join(". ")}`}>
-              <BarChart.XAxis ticks={5} format={(datum) => tick(String(datum.startedAt))} />
-              <BarChart.YAxis ticks={Math.min(4, max + 1)} format={(value) => Number.isInteger(value) ? String(value) : ""} />
-              <BarChart.Tooltip labels={Object.fromEntries(outcomes.map((outcome) => [outcome, config[outcome].label]))} formatX={(datum) => bucketLabel(String(datum.startedAt))} />
-              <BarChart.Bar dataKey="succeeded" color="success" />
-              <BarChart.Bar dataKey="failed" color="destructive" />
-              <BarChart.Bar dataKey="cancelled" color="warning" />
-              <BarChart.Bar dataKey="active" color="info" />
+          <div style={{ height: plotHeight ?? 260 }}>
+            <ul className="sr-only" aria-label={`Sync and rollback outcomes over the last ${label}`}>
+              {buckets.map(bucket => <li key={bucket.startedAt}>{bucket.description}</li>)}
+            </ul>
+            <BarChart key={range} className="h-full" aspectRatio="auto" data={buckets} xDataKey="startedAt"
+              stacked barGap={0.24} animationDuration={0} margin={{ top: 12, bottom: 32, left: 36, right: 24 }}>
+              {outcomes.map(key => <Bar key={key} dataKey={key} fill={config[key].color} lineCap={2} animate={false} />)}
+              <BarXAxis maxLabels={{ base: 3, sm: 5 }} formatCategory={tick} />
+              <YAxis numTicks={Math.min(4, max + 1)} formatValue={value => Number.isInteger(value) ? String(value) : ""} />
+              <ChartTooltip
+                showCrosshair
+                indicatorColor="var(--muted-foreground)"
+                indicatorDasharray="4 3"
+                showDatePill
+                datePillAnimation="static"
+                dateLabels={buckets.map(bucket => tick(bucket.startedAt))}
+                showDots={false}
+                content={({ point }) => (
+                <ChartContent title={bucketLabel(String(point.startedAt))}
+                  rows={outcomes.map(key => ({ ...config[key], value: Number(point[key]) }))} />
+              )} />
             </BarChart>
           </div>
         )

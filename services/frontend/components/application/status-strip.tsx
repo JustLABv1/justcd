@@ -1,5 +1,6 @@
 "use client"
 
+import { scheduleHold } from "@/lib/run-progress"
 import Link from "next/link"
 import { useEffect, useState, type ReactElement, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -126,6 +127,7 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const activeRun = operations.find((operation) => operation.type !== "resource_action" && ["queued", "running"].includes(operation.status))
   const latest = useLatestDeployment(application.id, operations)
   const deployment = latest?.item
+  const hold = scheduleHold(activeRun)
   const lastValue = activeRun ? `${activeRun.progress?.completed?.length ?? 0} of ${activeRun.progress?.total ?? 0} resources`
     : deployment ? <><span className="font-mono" title={deployment.revision}>{deployment.revision?.slice(0, 7) ?? "–"}</span> · {ago(deployment.finishedAt ?? deployment.startedAt)}</>
       : "–"
@@ -148,9 +150,9 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     <StatusCard label="Sync status" render={<button type="button" onClick={() => onSelectTab("changes")} aria-label={`Sync status: ${status.sync.replaceAll("_", " ")}. Open changes`} />}
       badge={<StatusBadge status={status.sync} tone={runtimeWorse && statusTone(status.sync) === "success" ? "neutral" : undefined} />}
       value={<>{tracking}{synced ? <> → <span className="font-mono" title={synced}>{synced.slice(0, 7)}</span></> : ""}</>}
-      detail={syncDetail} />
-    <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab("activity")} aria-label="Last sync. Open history" />}
-      badge={activeRun ? <StatusBadge status={activeRun.status} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
-      value={lastValue} detail={lastDetail} />
+      detail={hold ? "Changes queued for deployment" : syncDetail} />
+    <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab(hold ? "changes" : "activity")} aria-label={hold ? `${hold.reason}. ${hold.timing}. Open changes` : "Last sync. Open history"} />}
+      badge={activeRun ? <StatusBadge status={activeRun.status} tone={hold ? "warning" : undefined} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
+      value={hold?.reason ?? lastValue} detail={hold?.timing ?? lastDetail} />
   </div>
 }

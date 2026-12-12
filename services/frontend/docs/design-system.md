@@ -198,7 +198,7 @@ Keep these, and restyle only through tokens:
 | File selection and drag/drop | Shared Input/Button with native file capability and Card drop target; PanelUI has no uploader. |
 | Manifest syntax tokens | The existing Shiki highlighter utility; PanelUI has no code highlighter. This is data, not a ReUI visual surface. |
 
-Sync activity uses PanelUI `BarChart` with `@tanstack/charts`. The retained filter builder may keep
+Use Bklit (`@/components/charts`) for charts, sparklines and rings. Sync activity uses its stacked `BarChart`. Interactive topology and workflow diagrams use PanelUI Flow. The retained filter builder may keep
 its structural popover/cascader dependencies; its buttons, inputs and badges use PanelUI. The remaining Tooltip and Spinner compatibility
 entry points in `components/ui` re-export PanelUI primitives; unused legacy controls were removed.
 

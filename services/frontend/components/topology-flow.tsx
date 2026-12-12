@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { FormSelect } from "@/components/form-select"
 import { Badge } from "@/components/panelui/badge"
 import { Flow } from "@/components/panelui/flow"
 import { EmptyState } from "@/components/ui-kit"
@@ -36,10 +37,11 @@ const NODE_W = 256
 const NODE_H = 96
 const GAP_X = 80
 const GAP_Y = 20
-const ROW_GAP = 48
+const ROW_GAP = 32
+const GRID_COLUMNS = 4
 const MARGIN = 8
 /** Smallest starting zoom at which node labels stay legible; larger graphs open here and are panned. */
-const MIN_READABLE_ZOOM = 0.6
+const MIN_READABLE_ZOOM = 0.8
 
 type Chip = { label: string; color: "success" | "warning" | "destructive" | "muted" }
 const signalChip: Record<RuntimeSignal, Chip> = {
@@ -67,6 +69,7 @@ function rollout(node: TopologyNode, olderRevisions: number) {
 export function TopologyFlow(props: Props) {
   const { graph, selectedId, onSelect, query, mode, focus, related, stateFor, syncLabels, healthFor, toneFor, iconFor, isChanged, isConflict } = props
   const model = useMemo(() => flowModel(graph), [graph])
+  const navigate = useRef<((id: string) => void) | null>(null)
   const stage = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<{ width: number; height: number } | null>(null)
   useEffect(() => {
@@ -91,10 +94,12 @@ export function TopologyFlow(props: Props) {
     return !filtering || [...row.members].some((id) => { const node = nodeIndex.get(id); return node && matches(node) })
   }
   const rows = model.rows.filter(rowVisible)
-  const other = focus && selectedId ? [] : model.other.filter((node) => !filtering || matches(node))
+  const other = model.other.filter((node) => focus && selectedId
+    ? node.id === selectedId || related.has(node.id)
+    : !filtering || matches(node))
   const isBad = (node: TopologyNode) => isConflict(node) || toneFor(node).includes("text-destructive")
 
-  type Placed = { node: TopologyNode; x: number; y: number; older?: number; missing?: { count: number; desired: number; workload: TopologyNode } }
+  type Placed = { flowId: string; node: TopologyNode; x: number; y: number; older?: number; missing?: { count: number; desired: number; workload: TopologyNode } }
   type EdgeSpec = { from: string; to: string; color?: "destructive" | "warning"; animated: boolean; dashed?: boolean; label?: string }
   /** The node a problem starts at: a failing workload or pod. Traffic and services in front of it are affected, not the cause. */
   const isCause = (node: TopologyNode) => node.identity.kind === "Pod" ? podState(node) === "failing" : !node.routingHealth && (isBad(node) || runtimeSignal(node) === "degraded")
@@ -103,10 +108,10 @@ export function TopologyFlow(props: Props) {
     return { color: isCause(target) ? "destructive" : starting ? "warning" : undefined, animated: starting }
   }
 
-  const card = ({ node, x, y, older = 0, missing }: Placed) => {
+  const card = ({ flowId, node, x, y, older = 0, missing }: Placed) => {
     if (missing) {
       const failing = runtimeSignal(missing.workload) === "degraded" || isBad(missing.workload)
-      return <Flow.Node key={node.id} id={node.id} position={{ x, y }} off onPress={() => onSelect(missing.workload.id)} aria-label={`${missing.count} of ${missing.desired} pods of ${missing.workload.identity.name} not running`} style={{ width: NODE_W, height: NODE_H }}>
+      return <Flow.Node key={flowId} id={flowId} position={{ x, y }} off onPress={() => onSelect(missing.workload.id)} aria-label={`${missing.count} of ${missing.desired} pods of ${missing.workload.identity.name} not running`} style={{ width: NODE_W, height: NODE_H }}>
         <div className="flex h-full items-start gap-3 p-3">
           <Flow.NodeIcon status={failing ? "destructive" : "warning"}><HugeiconsIcon icon={iconFor("Pod")} strokeWidth={1.6} /></Flow.NodeIcon>
           <div className="min-w-0 flex-1">
@@ -134,7 +139,7 @@ export function TopologyFlow(props: Props) {
         : cause ? conciseKubernetesMessage(healthFor(node))
           : flow?.text || healthFor(node)
     const absent = node.source === "desired" && !node.uid
-    return <Flow.Node key={node.id} id={node.id} position={{ x, y }} off={absent} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} style={{ width: NODE_W, height: NODE_H }}>
+    return <Flow.Node key={flowId} id={flowId} position={{ x, y }} off={absent} selected={selectedId === node.id} onPress={() => onSelect(node.id)} aria-label={`${node.identity.kind} ${node.identity.name}: ${chip.label}`} style={{ width: NODE_W, height: NODE_H }}>
       <div className="flex h-full items-start gap-3 p-3">
         <Flow.NodeIcon status={chip.color}><HugeiconsIcon icon={iconFor(node.identity.kind)} strokeWidth={1.6} /></Flow.NodeIcon>
         <div className="min-w-0 flex-1">
@@ -168,11 +173,28 @@ export function TopologyFlow(props: Props) {
     const missing = missingOf(row)
     const ghost: TopologyNode | null = missing.count > 0 ? { id: `${workload.id}:missing`, identity: { ...workload.identity, kind: "Pod", name: `${workload.identity.name}-missing` }, source: "desired" } : null
     const columns: [string, TopologyNode[]][] = [["Traffic", row.traffic], ["Services", row.services], ["Workload", [workload]], ["Pods", ghost ? [...pods, ghost] : pods]]
+    // A shared service or config has a separate canvas position in each pipeline.
+    // Keep the original resource ID for selection and the details panel.
+    const flowId = (id: string) => JSON.stringify([row.id, id])
     const placed: Placed[] = []
-    for (const [name, column] of columns) column.forEach((node, r) => placed.push({ node, x: columnX(name), y: acc.top + r * (NODE_H + GAP_Y), older: node.id === workload.id ? older : 0, missing: node === ghost ? { ...missing, workload } : undefined }))
+    for (const [name, column] of columns) column.forEach((node, r) => placed.push({ flowId: flowId(node.id), node, x: columnX(name), y: acc.top + r * (NODE_H + GAP_Y), older: node.id === workload.id ? older : 0, missing: node === ghost ? { ...missing, workload } : undefined }))
     const tallest = Math.max(...columns.map(([, column]) => column.length))
     let bottom = acc.top + tallest * (NODE_H + GAP_Y) - GAP_Y
-    if (row.config.length) { bottom += GAP_Y * 2; row.config.forEach((node, i) => placed.push({ node, x: MARGIN + i * (NODE_W + GAP_X), y: bottom })); bottom += NODE_H }
+    if (row.config.length) {
+      // Use the space alongside long pod lists, keeping the pod column clear.
+      const besidePods = pods.length > 1 && columnNames.length > 1
+      const configCols = besidePods ? columnNames.length - 1 : GRID_COLUMNS
+      const configTop = besidePods
+        ? acc.top + Math.max(1, row.services.length, row.traffic.length) * (NODE_H + GAP_Y)
+        : bottom + GAP_Y
+      row.config.forEach((node, index) => placed.push({
+        flowId: JSON.stringify([row.id, "config", node.id]),
+        node,
+        x: MARGIN + (index % configCols) * (NODE_W + GAP_X),
+        y: configTop + Math.floor(index / configCols) * (NODE_H + GAP_Y),
+      }))
+      bottom = Math.max(bottom, configTop + Math.ceil(row.config.length / configCols) * (NODE_H + GAP_Y) - GAP_Y)
+    }
     const edges: EdgeSpec[] = []
     for (const edge of graph.edges) {
       if (edge.relation !== "routes to") continue
@@ -185,12 +207,12 @@ export function TopologyFlow(props: Props) {
     for (const service of row.services) edges.push({ from: service.id, to: workload.id, ...edgeTo(workload) })
     for (const pod of pods) edges.push({ from: workload.id, to: pod.id, ...edgeTo(pod) })
     if (ghost) edges.push({ from: workload.id, to: ghost.id, color: isCause(workload) ? "destructive" : "warning", animated: false, dashed: true })
-    return { items: [...acc.items, { placed, edges }], top: bottom + ROW_GAP }
+    const connections = edges.map(edge => ({ ...edge, from: flowId(edge.from), to: flowId(edge.to) }))
+    return { items: [...acc.items, { placed, edges: connections }], top: bottom + ROW_GAP }
   }, { items: [], top: MARGIN + CAPTION })
-  const otherCols = 4
   // Resources no workload uses get a caption of their own, so they do not read as traffic.
   const otherTop = layout.top + (rows.length && other.length ? CAPTION : 0)
-  const otherPlaced: Placed[] = other.map((node, i) => ({ node, x: MARGIN + (i % otherCols) * (NODE_W + GAP_X), y: otherTop + Math.floor(i / otherCols) * (NODE_H + GAP_Y) }))
+  const otherPlaced: Placed[] = other.map((node, i) => ({ flowId: JSON.stringify([node.id]), node, x: MARGIN + (i % GRID_COLUMNS) * (NODE_W + GAP_X), y: otherTop + Math.floor(i / GRID_COLUMNS) * (NODE_H + GAP_Y) }))
   const placedAll = [...layout.items.flatMap((item) => item.placed), ...otherPlaced]
 
   if (!rows.length && !other.length) return <div className="min-w-0 p-6"><EmptyState title={graph.nodes.length ? "No matching resources" : "No resources to show yet"} description={graph.nodes.length ? "Try another filter or search term." : "Build a plan to discover resources, or refresh the cluster once the application is deployed."} /></div>
@@ -204,23 +226,35 @@ export function TopologyFlow(props: Props) {
   const fitWidth = box ? Math.min(1, (box.width - 48) / totalWidth) : 1
   // Fitting a very tall graph to the screen shrinks it to an unreadable strip, so
   // open at a legible zoom from the top instead and let the user pan down.
-  const zoom = box ? Math.max(Math.min(fitWidth, (box.height - 48) / totalHeight), Math.min(fitWidth, MIN_READABLE_ZOOM)) : 1
+  const zoom = box ? Math.max(Math.min(fitWidth, (box.height - 48) / totalHeight), MIN_READABLE_ZOOM) : 1
   const viewport = box ? { zoom, x: Math.max(24, (box.width - totalWidth * zoom) / 2), y: 24 } : undefined
+  const destinations = rows.map(row => ({
+    value: JSON.stringify([row.id, row.id]),
+    label: `${row.workload.identity.kind} · ${row.workload.identity.name}`,
+  }))
+  if (otherPlaced.length) destinations.push({ value: otherPlaced[0].flowId, label: "Not used by a workload" })
   const layoutKey = [...rows.map((row) => row.id), other.length].join("|")
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-    {rows.length > 1 && <div role="status" className="flex flex-wrap items-center gap-2">
+    {destinations.length > 1 && <div className="flex flex-wrap items-center gap-2">
       <Badge variant="secondary">{rows.length} {rows.length === 1 ? "workload" : "workloads"}</Badge>
       <Badge variant="outline" className="bg-background">{podsReady}/{podTotal} pods ready</Badge>
       {workloadsNeedingAttention > 0 ? <Badge variant="destructive" dot>{workloadsNeedingAttention} need attention</Badge> : <Badge variant="success" dot>None need attention</Badge>}
       {toChange > 0 && <Badge variant="warning" dot>{toChange} to change</Badge>}
+      <div className="ml-auto w-44 max-w-full">
+        <FormSelect size="sm" ariaLabel="Jump to resource group" placeholder="Jump to…" value=""
+          items={destinations} onValueChange={id => navigate.current?.(id)} />
+      </div>
     </div>}
-    <div ref={stage} className="min-h-80 flex-1">{viewport && <Flow key={layoutKey} label="Resource topology" defaultViewport={viewport} minZoom={0.2} className="h-full rounded-none border-0 bg-transparent">
+    <div ref={stage} className="min-h-80 flex-1">{viewport && <Flow navigateRef={navigate} key={layoutKey} label="Resource topology" defaultViewport={viewport} minZoom={0.2} className="h-full rounded-none border-0 bg-transparent">
       <Flow.Background variant="dots" />
       {placedAll.map(card)}
       {rows.length > 0 && other.length > 0 && <Flow.Caption position={{ x: MARGIN + 4, y: layout.top }}>Not used by a workload</Flow.Caption>}
       {CAPTION > 0 && columnNames.map((name) => <Flow.Caption key={name} position={{ x: columnX(name) + 4, y: MARGIN }}>{name}</Flow.Caption>)}
-      {layout.items.flatMap((item) => item.edges).map((edge) => <Flow.Edge key={`${edge.from}>${edge.to}`} from={edge.from} to={edge.to} variant="smoothstep" arrow animated={edge.animated} dashed={edge.dashed} color={edge.color} width={1.5} label={edge.label} />)}
+      {layout.items.flatMap((item) => item.edges).map((edge) => <Flow.Edge key={`${edge.from}>${edge.to}`} from={edge.from} to={edge.to} fromSide="right" toSide="left" variant="smoothstep" arrow animated={edge.animated} dashed={edge.dashed} color={edge.color} width={1.5} label={edge.label} />)}
       <Flow.Controls position="bottom-left" />
+      {box && (totalHeight * zoom > box.height - 48 || totalWidth * zoom > box.width - 48) && (
+        <Flow.MiniMap position="bottom-right" className="pointer-events-none" />
+      )}
     </Flow>}</div>
   </div>
 }

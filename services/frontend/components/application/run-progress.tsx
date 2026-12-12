@@ -82,6 +82,7 @@ function StageIcon({ status, deadline, small = false }: { status: StageStatus; d
 
 /** Colour and motion of the line that leads into `next`, so the flow reads as progress travelling forward. */
 function edgeFor(previous: RunStage, next: RunStage): { color?: FlowColor; animated: boolean; dashed: boolean } {
+  if (next.status === "queued" && next.tone === "warning") return { color: "warning", animated: false, dashed: true }
   if (next.status === "failed" || next.status === "cancelled") return { color: "destructive", animated: false, dashed: false }
   // Nothing travels into a step that will not run.
   if (next.status === "skipped") return { animated: false, dashed: true }
@@ -171,7 +172,7 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
     >
       <Flow.NodeHeader className="px-3 py-2">
         <span className="flex min-w-0 items-center gap-2">
-          <StageIcon status={stage.status} small />
+          <StageIcon status={stage.status} deadline={stage.status === "queued" && stage.tone === "warning" ? "soon" : undefined} small />
           <Flow.NodeTitle className="truncate">{stage.title}</Flow.NodeTitle>
         </span>
         <Flow.NodeBadge color={badge.color} className="shrink-0">{badge.label}</Flow.NodeBadge>
@@ -179,6 +180,10 @@ export function RunProgressStages({ progress, label, onStagePress, pressable = [
       <Flow.NodeContent className="flex min-h-0 flex-1 flex-col justify-between gap-2 px-3 py-2.5">
         <div className="min-w-0 space-y-0.5">
           <Flow.NodeDescription className="truncate text-xs">{press && stage.status === "failed" ? <span className="font-medium text-destructive">Click to view error</span> : stageCaption(stage, now)}</Flow.NodeDescription>
+          {stage.id === "apply" && stage.details.map(detail => (
+            <p key={detail.label} className="text-xs font-medium tabular-nums">{detail.value}</p>
+          ))}
+          {press && stage.status === "queued" && stage.tone === "warning" && <p className="text-xs font-medium text-primary">View restrictions →</p>}
           {stage.deadline && deadline && <p className={cn("truncate text-xs", deadline === "over" ? "text-destructive" : deadline === "soon" ? "text-warning-foreground dark:text-warning" : "text-muted-foreground")}>{deadline === "over" ? "Expired" : `Expires in ${remaining(stage.deadline, now)?.replace(" left", "")}`}</p>}
         </div>
         {content && <div className="flex min-w-0 items-center gap-2">{content}</div>}

@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Vendored PanelUI registry source (components/panelui); re-added with the
     // shadcn CLI, so it is not edited or linted here.
     "components/panelui/**",
+    // Bklit chart registry sources.
+    "components/charts/**",
   ]),
   {
     files: ["components/reui/**/*.{ts,tsx}"],

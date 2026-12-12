@@ -9,6 +9,7 @@ import { diffId } from "@/components/application/helpers"
 import { ConfirmDisclosure } from "@/components/confirm-disclosure"
 import { Badge } from "@/components/panelui/badge"
 import { Checkbox } from "@/components/panelui/checkbox"
+import { Disclosure } from "@/components/ui/collapsible"
 import { AppDialog } from "@/components/app-dialog"
 import { Textarea } from "@/components/panelui/textarea"
 import { FormField } from "@/components/ui-kit"
@@ -48,14 +49,19 @@ export function OwnershipConflictDialog({ open, onOpenChange, conflicts, applica
     <label className="flex items-start gap-2 text-sm"><Checkbox checked={previousControllerDisabled} onCheckedChange={(checked) => setPreviousControllerDisabled(Boolean(checked))} /><span>{acknowledgement}</span></label>
   </div>
 
-  return <AppDialog open={open} onOpenChange={onOpenChange} variant="info" size="xl" title={`${conflicts.length} rendered resource${many ? "s" : ""} already exist${many ? "" : "s"}`} description="Sync is blocked until these conflicts are resolved.">
-    <div className="space-y-5">
-      <p className="text-sm leading-6 text-muted-foreground">{first.identity.kind} <span className="font-mono text-foreground">{first.identity.namespace || "cluster"}/{first.identity.name}</span>{many ? " and others exist" : " exists"} in Kubernetes, but JustCD has not recorded {many ? "them" : "it"} as managed by this application. Review each resource before claiming it. Resources owned by another application or by Kubernetes owner references cannot be claimed here; labels left by deleted applications can be.</p>
-      {!many && <dl className="grid gap-3 text-sm sm:grid-cols-3">
+  return <AppDialog open={open} onOpenChange={onOpenChange} variant="info" size="xl" title="Ownership conflicts block sync">
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      {many ? <p className="text-sm">{conflicts.length} resources already exist in the cluster. Review ownership before claiming them.</p> :
+        <div className="space-y-1 rounded-xl border p-3 text-sm">
+          <strong>{first.identity.kind} · {first.identity.name}</strong>
+          <p className="text-xs text-muted-foreground">{first.identity.namespace || "Cluster scope"}</p>
+          <p>{first.hasOwnerReferences ? "A Kubernetes controller owns this resource." : singleBlocked ? `Another JustCD application owns this resource (${first.owner}).` : first.ownerMissing ? "The previous application was deleted. Its ownership label remains." : "This resource already exists outside this application’s inventory."}</p>
+        </div>}
+      {!many && <Disclosure summary="Kubernetes details"><dl className="grid gap-3 text-sm sm:grid-cols-3">
         <div><dt className="text-muted-foreground">UID</dt><dd className="break-all font-mono text-xs">{first.uid}</dd></div>
         <div><dt className="text-muted-foreground">Resource version</dt><dd className="font-mono text-xs">{first.resourceVersion}</dd></div>
         <div><dt className="text-muted-foreground">JustCD owner label</dt><dd className="break-all font-mono text-xs">{first.owner || "None"}</dd></div>
-      </dl>}
+      </dl></Disclosure>}
       {many && <ConflictGuidancePanel applicationId={applicationId} claimableKeys={claimableKeys} selectedKeys={selectedKeys} onSelectedKeysChange={onSelectedKeysChange} canApprove={canApprove} />}
       {many && <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -78,8 +84,8 @@ export function OwnershipConflictDialog({ open, onOpenChange, conflicts, applica
           </label></li>
         })}</ul>
       </section>}
-      {!many && singleBlocked && <p className="text-sm text-muted-foreground">Takeover is unavailable because the object belongs to another JustCD application or is a Kubernetes dependent. Stop the previous controller and release its ownership before claiming the resource here. If the previous JustCD application has been deleted, its owner label can still remain on the Kubernetes object.</p>}
-      <p className="text-sm text-muted-foreground">Or change the Git manifest or remove the old object through its current controller, then refresh the plan. JustCD will not delete an untracked resource for you.</p>
+      {!many && singleBlocked && <p className="text-sm text-muted-foreground">Release the existing ownership before taking over this resource.</p>}
+      <p className="text-sm text-muted-foreground">To avoid takeover, update the Git manifest or remove the object through its controller, then refresh the plan.</p>
       <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
         {!canApprove && <span className="mr-auto text-sm text-muted-foreground">A workspace owner must choose how to resolve this conflict.</span>}
         {canApprove && <ActionMenu label="Other options" items={[{ label: "Keep externally managed · configure ignore", onSelect: onConfigureIgnore }]} />}

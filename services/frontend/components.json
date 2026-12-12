@@ -23,6 +23,7 @@
   "menuAccent": "subtle",
   "registries": {
     "@reui": "https://reui.io/r/{style}/{name}.json",
-    "@panelui": "https://panelui.dev/r/web/{name}.json"
+    "@panelui": "https://panelui.dev/r/web/{name}.json",
+    "@bklit": "https://ui.bklit.com/r/{name}.json"
   }
 }

@@ -58,6 +58,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -287,6 +288,8 @@ const OPPOSITE: Record<FlowSide, FlowSide> = {
 export interface FlowProps extends Omit<ComponentProps<'div'>, 'children'> {
   /** Where the canvas looks to begin with. */
   defaultViewport?: FlowViewport;
+  /** Move to a measured node without resetting dragged positions or canvas controls. */
+  navigateRef?: React.Ref<(id: string) => void>;
   /** The furthest out it can be zoomed. */
   minZoom?: number;
   /** The furthest in it can be zoomed. */
@@ -313,6 +316,7 @@ export interface FlowProps extends Omit<ComponentProps<'div'>, 'children'> {
 }
 
 function FlowRoot({
+  navigateRef,
   defaultViewport = { x: 0, y: 0, zoom: 1 },
   minZoom = 0.3,
   maxZoom = 2.5,
@@ -362,6 +366,22 @@ function FlowRoot({
     setViewportState(next);
     callbacks.current.onViewportChange?.(next);
   }, []);
+
+  useImperativeHandle(navigateRef, () => (id: string) => {
+    const { rects, size, viewport } = live.current;
+    const node = rects[id];
+    if (!node) return;
+    const zoom = clamp(Math.max(viewport.zoom, 0.8), minZoom, maxZoom);
+    const boxes = Object.values(rects);
+    const left = Math.min(...boxes.map(box => box.x));
+    const right = Math.max(...boxes.map(box => box.x + box.width));
+    const center = (right - left) * zoom <= size.width - 48 ? (left + right) / 2 : node.x + node.width / 2;
+    setViewport({
+      zoom,
+      x: size.width / 2 - center * zoom,
+      y: Math.min(96, size.height / 3) - node.y * zoom,
+    });
+  }, [minZoom, maxZoom, setViewport]);
 
   /** A point on the page, as a point on the graph. */
   const toGraph = useCallback((clientX: number, clientY: number): FlowPoint => {

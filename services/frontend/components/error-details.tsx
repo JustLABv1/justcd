@@ -4,7 +4,8 @@ import { useState } from "react"
 import Link from "next/link"
 import { AppDialog } from "@/components/app-dialog"
 import { Button } from "@/components/panelui/button"
-import { APIError, planFailureDetail } from "@/lib/api"
+import { Disclosure } from "@/components/ui/collapsible"
+import { APIError, errorMessage, planFailureDetail } from "@/lib/api"
 
 const sensitiveKey =
   /token|secret|password|authorization|cookie|private.?key|api.?key|credential|kubeconfig|known.?hosts|certificate|csrf|session/i
@@ -147,6 +148,10 @@ function ErrorDetailsBody({ error }: { error: unknown }) {
   return (
     // overflow-wrap:anywhere lets long paths and JSON strings shrink the box, which break-words does not.
     <div className="min-w-0 max-w-full space-y-3 [overflow-wrap:anywhere]">
+      {!issue && <div className="space-y-2 text-sm">
+        <p className="font-medium text-destructive">{redactText(error instanceof Error ? errorMessage(error) : typeof error === "string" ? error : "The request failed.")}</p>
+        {error instanceof APIError && !error.remediation && <p className="text-muted-foreground">{error.retryable ? "Try the request again." : "Check the diagnostics before retrying."}</p>}
+      </div>}
       {issue && (
         <section aria-label="Plan failure" className="space-y-3 text-sm">
           <p className="font-medium break-words text-destructive">{redactText(issue.summary)}</p>
@@ -175,14 +180,17 @@ function ErrorDetailsBody({ error }: { error: unknown }) {
         </section>
       )}
       <ErrorGuidance error={error} />
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <span className="text-xs text-muted-foreground">Request headers and body excluded</span>
         <Button type="button" size="sm" variant="outline" onClick={() => void copyDetails()} aria-live="polite">
           {copied ? "Copied" : "Copy details"}
         </Button>
       </div>
-      <pre className="max-h-[55dvh] max-w-full overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-foreground">
+      <Disclosure summary="Technical details">
+      <pre className="max-h-[40dvh] max-w-full overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-foreground">
         {details}
       </pre>
+      </Disclosure>
     </div>
   )
 }
@@ -203,8 +211,7 @@ export function ErrorDetailsDialog({
       onOpenChange={onOpenChange}
       variant="info"
       size="xl"
-      title="Error details"
-      description="Diagnostic information for troubleshooting. Request headers and body are not included."
+      title={planFailureDetail(error) ? "Plan failed" : "Error details"}
     >
       <ErrorDetailsBody error={error} />
     </AppDialog>

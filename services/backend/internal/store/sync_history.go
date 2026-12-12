@@ -7,18 +7,25 @@ import (
 )
 
 type SyncHistoryBucket struct {
-	StartedAt time.Time `json:"startedAt"`
-	Succeeded int       `json:"succeeded"`
-	Failed    int       `json:"failed"`
-	Cancelled int       `json:"cancelled"`
-	Active    int       `json:"active"`
+	Rollbacks       int       `json:"rollbacks"`
+	DurationSeconds float64   `json:"durationSeconds"`
+	TimedRuns       int       `json:"timedRuns"`
+	PlannedChanges  *int      `json:"plannedChanges"`
+	PodRestarts     *int64    `json:"podRestarts"`
+	StartedAt       time.Time `json:"startedAt"`
+	Succeeded       int       `json:"succeeded"`
+	Failed          int       `json:"failed"`
+	Cancelled       int       `json:"cancelled"`
+	Active          int       `json:"active"`
 }
 
 type SyncHistory struct {
-	StartedAt     time.Time           `json:"startedAt"`
-	EndedAt       time.Time           `json:"endedAt"`
-	BucketSeconds int                 `json:"bucketSeconds"`
-	Buckets       []SyncHistoryBucket `json:"buckets"`
+	WaitingDeployments int                 `json:"waitingDeployments"`
+	NextAllowedAt      *time.Time          `json:"nextAllowedAt,omitempty"`
+	StartedAt          time.Time           `json:"startedAt"`
+	EndedAt            time.Time           `json:"endedAt"`
+	BucketSeconds      int                 `json:"bucketSeconds"`
+	Buckets            []SyncHistoryBucket `json:"buckets"`
 }
 
 // SyncHistory aggregates every sync and rollback started in [start, end).
@@ -98,14 +105,33 @@ func (s *Store) syncHistory(ctx context.Context, filter, scopeID string, start, 
 	for at := start; at.Before(end); at = at.Add(bucketWidth) {
 		history.Buckets = append(history.Buckets, SyncHistoryBucket{StartedAt: at})
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT
-		floor(extract(epoch FROM (started_at - $2::timestamptz)) / $4)::int,
+	rows, err := s.DB.QueryContext(ctx, `WITH runs(bucket,succeeded,failed,cancelled,active,rollbacks,duration,timed) AS (SELECT
+		floor(extract(epoch FROM (started_at - $2::timestamptz)) / $4)::int AS bucket,
 		count(*) FILTER (WHERE status = 'succeeded'),
 		count(*) FILTER (WHERE status = 'failed'),
 		count(*) FILTER (WHERE status = 'cancelled'),
-		count(*) FILTER (WHERE status IN ('queued','running'))
+		count(*) FILTER (WHERE status IN ('queued','running')),
+		count(*) FILTER (WHERE operation_type='rollback'),
+		coalesce(sum(extract(epoch FROM (finished_at-started_at))) FILTER (WHERE finished_at >= started_at),0),
+		count(*) FILTER (WHERE finished_at >= started_at)
 		FROM operations WHERE `+filter+` AND started_at >= $2 AND started_at < $3
-		AND operation_type IN ('sync','rollback') GROUP BY 1`, scopeID, start, end, history.BucketSeconds)
+		AND operation_type IN ('sync','rollback') GROUP BY 1),
+		plans_by_app AS (
+			SELECT DISTINCT ON (bucket, application_id)
+				floor(extract(epoch FROM (created_at-$2::timestamptz)) / $4)::int AS bucket, application_id,
+				CASE WHEN jsonb_typeof(changes)='array' THEN jsonb_array_length(changes) ELSE 0 END AS change_count
+			FROM plans WHERE `+filter+` AND created_at >= $2 AND created_at < $3
+			ORDER BY bucket, application_id, created_at DESC, id DESC
+		), pods_by_app AS (
+			SELECT DISTINCT ON (bucket, application_id)
+				floor(extract(epoch FROM (observed_at-$2::timestamptz)) / $4)::int AS bucket, application_id, restarts
+			FROM pod_restart_history WHERE `+filter+` AND observed_at >= $2 AND observed_at < $3
+			ORDER BY bucket, application_id, observed_at DESC
+		)
+		SELECT bucket, coalesce(succeeded,0), coalesce(failed,0), coalesce(cancelled,0), coalesce(active,0),
+			coalesce(rollbacks,0), coalesce(duration,0), coalesce(timed,0), planned.total, pods.total FROM runs
+		FULL JOIN (SELECT bucket, sum(change_count) AS total FROM plans_by_app GROUP BY bucket) planned USING (bucket)
+		FULL JOIN (SELECT bucket, sum(restarts) AS total FROM pods_by_app GROUP BY bucket) pods USING (bucket)`, scopeID, start, end, history.BucketSeconds)
 	if err != nil {
 		return history, err
 	}
@@ -113,7 +139,7 @@ func (s *Store) syncHistory(ctx context.Context, filter, scopeID string, start, 
 	for rows.Next() {
 		var index int
 		var bucket SyncHistoryBucket
-		if err := rows.Scan(&index, &bucket.Succeeded, &bucket.Failed, &bucket.Cancelled, &bucket.Active); err != nil {
+		if err := rows.Scan(&index, &bucket.Succeeded, &bucket.Failed, &bucket.Cancelled, &bucket.Active, &bucket.Rollbacks, &bucket.DurationSeconds, &bucket.TimedRuns, &bucket.PlannedChanges, &bucket.PodRestarts); err != nil {
 			return history, err
 		}
 		if index >= 0 && index < len(history.Buckets) {
@@ -121,5 +147,11 @@ func (s *Store) syncHistory(ctx context.Context, filter, scopeID string, start, 
 			history.Buckets[index] = bucket
 		}
 	}
-	return history, rows.Err()
+	if err := rows.Err(); err != nil {
+		return history, err
+	}
+	// Current holds can predate the selected history range.
+	err = s.DB.QueryRowContext(ctx, `SELECT count(*), min(next_allowed_at) FROM operations WHERE `+filter+`
+ AND status='queued' AND schedule_deferred AND schedule_override_reason='' AND operation_type IN ('sync','rollback')`, scopeID).Scan(&history.WaitingDeployments, &history.NextAllowedAt)
+	return history, err
 }

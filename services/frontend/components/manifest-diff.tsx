@@ -316,16 +316,6 @@ function ManifestDiffView({
       </div>
     )
   }
-  if (before == null && after == null)
-    return (
-      <section
-        aria-label="Manifest comparison"
-        className="px-4 py-5 text-sm text-muted-foreground"
-      >
-        Manifest content is unavailable for this difference.
-        {excluded ? " This entry is excluded and will not be applied." : ""}
-      </section>
-    )
   const toolbarApi = useContext(DiffToolbarApiContext)
   const host = toolbarApi?.hosted ?? false
   const compact = !host && singleSide && hunks.length <= 1
@@ -432,9 +422,19 @@ function ManifestDiffView({
   )
   const setToolbarControls = toolbarApi?.setControls
   useEffect(() => {
-    if (host) setToolbarControls?.(toolbarControls)
+    if (host) setToolbarControls?.(before == null && after == null ? null : toolbarControls)
   })
   useEffect(() => () => setToolbarControls?.(null), [setToolbarControls])
+  if (before == null && after == null)
+    return (
+      <section
+        aria-label="Manifest comparison"
+        className="px-4 py-5 text-sm text-muted-foreground"
+      >
+        Manifest content is unavailable for this difference.
+        {excluded ? " This entry is excluded and will not be applied." : ""}
+      </section>
+    )
   return (
     <section aria-label="Manifest comparison">
       {host ? null : !compact && (

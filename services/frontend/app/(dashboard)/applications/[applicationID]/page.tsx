@@ -848,7 +848,7 @@ export default function ApplicationDetailPage() {
       ]} />
     </>
 
-  return <ScrollHeader onCollapsedChange={setHeaderCollapsed}>
+  return <ScrollHeader className="max-lg:[--scroll-header-top:3.5rem]" onCollapsedChange={setHeaderCollapsed}>
     <ScrollHeader.Bar className="px-0">
       {!headerCollapsed && <PageBreadcrumb size="sm" className="relative min-w-0 shrink" crumbs={[{ label: "Applications", href: "/applications" }, { label: application?.name ?? "Application" }]} />}
       <ScrollHeader.Title>{application?.name ?? "Application not found"}</ScrollHeader.Title>
@@ -905,7 +905,7 @@ export default function ApplicationDetailPage() {
         <TabsContent value="topology" className="outline-none">
       {pendingData.topology || pendingData.resources || pendingData.plans || pendingData.operations ? <SectionLoading label="Loading the resource map" /> : <>
       {topologyError && <Alert tone="warning" className="mb-4"><Alert.Icon /><Alert.Title>Runtime updates interrupted. Retrying automatically; the map retains the last available observation.</Alert.Title><Alert.Actions><ErrorDetailsButton error={topologyError} /></Alert.Actions></Alert>}
-      <ResourceMap canSyncResources={canDeploy && !application.configurationMissing} onSyncResource={(identity) => void syncResource(identity)} syncingResource={syncingResource} stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
+      <ResourceMap cluster={clusterStatuses[application.clusterId]} queuedPlan={heldSync ? plans.find(plan => plan.id === visibleOperation?.planId) : undefined} reconnecting={Boolean(topologyError)} canSyncResources={canDeploy && !application.configurationMissing} onSyncResource={(identity) => void syncResource(identity)} syncingResource={syncingResource} stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
         setTopologyRefreshing(true)
         void api<ResourceTopology>(`/api/v1/applications/${encodeURIComponent(applicationID)}/topology?refresh=1`).then((result) => {
           setTopology(result); setTopologyError(null)

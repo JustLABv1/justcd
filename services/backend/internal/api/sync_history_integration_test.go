@@ -49,15 +49,36 @@ func TestIntegrationSyncHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.DB.ExecContext(ctx, `UPDATE operations SET finished_at=started_at+interval '90 seconds' WHERE id='failed'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `UPDATE plans SET created_at=$1,changes='[{}]' WHERE id='history-plan'`, start.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO pod_restart_history VALUES ('history-app',$1,$1,4)`, start.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `UPDATE operations SET schedule_deferred=true,next_allowed_at=$1 WHERE id='queued'`, end); err != nil {
+		t.Fatal(err)
+	}
 	history, err := db.SyncHistory(ctx, "history-app", start, end, time.Hour)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if history.WaitingDeployments != 1 || history.NextAllowedAt == nil || !history.NextAllowedAt.Equal(end) {
+		t.Fatal("missing scheduled deployment")
 	}
 	if len(history.Buckets) != 24 || history.BucketSeconds != 3600 {
 		t.Fatalf("invalid range: %#v", history)
 	}
 	if history.Buckets[0].Succeeded != 125 || history.Buckets[1].Failed != 1 || history.Buckets[1].Cancelled != 1 || history.Buckets[2].Active != 2 {
 		t.Fatalf("incorrect outcomes: %#v", history.Buckets[:3])
+	}
+	if b := history.Buckets[1]; b.Rollbacks != 1 || b.TimedRuns != 1 || b.DurationSeconds != 90 {
+		t.Fatalf("incorrect run metrics: %#v", b)
+	}
+	if changes, restarts := history.Buckets[3].PlannedChanges, history.Buckets[4].PodRestarts; changes == nil || *changes != 1 || restarts == nil || *restarts != 4 || history.Buckets[0].PodRestarts != nil {
+		t.Fatalf("incorrect independent observations: %#v", history.Buckets[:5])
 	}
 	for i, bucket := range history.Buckets {
 		if !bucket.StartedAt.Equal(start.Add(time.Duration(i) * time.Hour)) {

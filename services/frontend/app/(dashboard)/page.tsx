@@ -140,7 +140,6 @@ export default function OverviewPage() {
 
   } : null
 
-  const quietWeek = syncHistory.range === "7d" && failedSyncs?.total === 0
   const recentSyncsVisible = syncHistory.result.loading || !!syncHistory.result.error || syncApplications.some(app => app.startedAt)
 
   return (
@@ -286,8 +285,8 @@ export default function OverviewPage() {
 
           {workspaceId && total > 0 && <DeliverySection {...delivery} range={deliveryRange} onRangeChange={setDeliveryRange} applicationHref={(id) => appHref(id, "activity")} />}
 
-          {workspaceId && <div id="sync-activity" className={`grid min-w-0 items-start gap-4 ${quietWeek && total > 0 ? "" : "xl:grid-cols-2"}`}>
-            {(!quietWeek || !total) && <SyncHistoryChartView state={syncHistory} plotHeight={180} />}
+          {workspaceId && <div id="sync-activity" className={`grid min-w-0 items-start gap-4 ${total > 0 ? "xl:grid-cols-2" : ""}`}>
+            <SyncHistoryChartView state={syncHistory} plotHeight={180} />
             {total > 0 && <WorkspaceDigest key={workspaceId} workspaceId={workspaceId} />}
           </div>}
         </div>

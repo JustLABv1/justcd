@@ -4,8 +4,15 @@ export type SyncHistoryBucket = {
   failed: number
   cancelled: number
   active: number
+  rollbacks?: number
+  durationSeconds?: number
+  timedRuns?: number
+  plannedChanges?: number | null
+  podRestarts?: number | null
 }
 export type SyncHistory = {
+  waitingDeployments?: number
+  nextAllowedAt?: string
   startedAt: string
   endedAt: string
   bucketSeconds: number

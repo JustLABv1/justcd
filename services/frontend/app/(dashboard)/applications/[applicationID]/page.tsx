@@ -100,6 +100,7 @@ export default function ApplicationDetailPage() {
   const userPlanRef = useRef(false)
   useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
   const [settingsSection, setSettingsSection] = useState("")
+  const [inspection, setInspection] = useState<{ id: string } | null>(null)
   const [healthOpen, setHealthOpen] = useState(false)
   const [syncingResource, setSyncingResource] = useState("")
   const [headerCollapsed, setHeaderCollapsed] = useState(false)
@@ -859,7 +860,7 @@ export default function ApplicationDetailPage() {
     <ScrollHeader.Large className="px-0 pb-0">
       {/* Under the name: where it runs, and when deploying is restricted until. Revision and health live in the panel below. */}
       <PageHeading title={application?.name ?? "Application not found"} description="" metadata={application && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground"><ApplicationDestination application={application} cluster={clusterStatuses[application.clusterId]} /><DeploymentScheduleNotice key={application.id} layout="chip" scope="applications" id={application.id} onViewSchedule={() => selectTab("settings", "schedule")} /></div>} actions={!wideHeader ? headerActions : undefined} />
-      {application && <RuntimeHealthStrip badges={false} application={application} status={appStatus!} healthHistory={healthHistory} open={healthOpen} onOpenChange={setHealthOpen} />}
+      {application && <RuntimeHealthStrip topology={topology} operations={operations} reconnecting={Boolean(topologyError)} onInspect={id => { setInspection({ id }); selectTab("topology") }} badges={false} application={application} status={appStatus!} healthHistory={healthHistory} open={healthOpen} onOpenChange={setHealthOpen} />}
     </ScrollHeader.Large>
     {error != null && <ErrorNotice error={error} />}
     {/* Runtime health lives in the App health card; the digest holds what needs an action. */}
@@ -905,7 +906,7 @@ export default function ApplicationDetailPage() {
         <TabsContent value="topology" className="outline-none">
       {pendingData.topology || pendingData.resources || pendingData.plans || pendingData.operations ? <SectionLoading label="Loading the resource map" /> : <>
       {topologyError && <Alert tone="warning" className="mb-4"><Alert.Icon /><Alert.Title>Runtime updates interrupted. Retrying automatically; the map retains the last available observation.</Alert.Title><Alert.Actions><ErrorDetailsButton error={topologyError} /></Alert.Actions></Alert>}
-      <ResourceMap cluster={clusterStatuses[application.clusterId]} queuedPlan={heldSync ? plans.find(plan => plan.id === visibleOperation?.planId) : undefined} reconnecting={Boolean(topologyError)} canSyncResources={canDeploy && !application.configurationMissing} onSyncResource={(identity) => void syncResource(identity)} syncingResource={syncingResource} stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
+      <ResourceMap inspection={inspection} cluster={clusterStatuses[application.clusterId]} queuedPlan={heldSync ? plans.find(plan => plan.id === visibleOperation?.planId) : undefined} reconnecting={Boolean(topologyError)} canSyncResources={canDeploy && !application.configurationMissing} onSyncResource={(identity) => void syncResource(identity)} syncingResource={syncingResource} stalePlan={plans[0] && plans[0].status !== "current" && plans[0].status !== "applied" ? plans[0] : null} conflicts={ownershipConflict ? ownershipConflicts.map((item) => item.identity) : []} onReviewConflicts={() => setConflictOpen(true)} canManageResources={canApprove} resourceActionsDisabled={busy || hasPendingOperation} onResourceActionComplete={async () => { setApplication(await api<Application>(`/api/v1/applications/${encodeURIComponent(applicationID)}`)); await refreshSummary() }} application={application} plan={plans[0]?.status === "current" ? plans[0] : null} inventory={resources} operations={operations} topology={topology} refreshing={topologyRefreshing} onRefresh={() => {
         setTopologyRefreshing(true)
         void api<ResourceTopology>(`/api/v1/applications/${encodeURIComponent(applicationID)}/topology?refresh=1`).then((result) => {
           setTopology(result); setTopologyError(null)

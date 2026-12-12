@@ -8,6 +8,7 @@ import { Alert } from "@/components/panelui/alert"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
 import { Combobox } from "@/components/panelui/combobox"
+import { ChangeComparison } from "@/components/change-comparison"
 import { DeploymentSheet } from "@/components/application/deployment-sheet"
 import { Pagination } from "@/components/panelui/pagination"
 import { Table } from "@/components/panelui/table"
@@ -158,9 +159,14 @@ export function RolloutHistory({ application, operations, plans, members, canDep
       <Pagination.Status page={page + 1} pageSize={pageSize} total={history.total} />
     </Pagination>}
     <DeploymentSheet applicationId={application.id} deployment={inspected} startedBy={inspected ? startedBy(inspected, members) : ""} actions={inspected ? sheetActions(inspected) : undefined} onOpenChange={(open) => { if (!open) setInspected(null) }} />
-    <AppDialog open={revisionOpen} onOpenChange={setRevisionOpen} busy={pendingAction === "rollback-plan"} title="Roll back to a Git revision" description="JustCD resolves the revision, renders it, and shows a create/update/delete diff for owner approval. Nothing changes until you apply the plan.">
+    <AppDialog open={revisionOpen} onOpenChange={setRevisionOpen} busy={pendingAction === "rollback-plan"} title="Roll back to a Git revision">
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={async (event) => { event.preventDefault(); if (!revision.trim()) return; if (await rollback("custom", { kind: "git_revision", revision: revision.trim() })) { setRevision(""); setRevisionOpen(false) } }}>
-        <FormField label="Git revision" htmlFor="rollout-git-revision">
+        <ChangeComparison before="Last synced" after="Rollback target" rows={[{
+          label: application.name,
+          from: <code className="text-xs">{application.lastSyncedRevision || history?.items.find(item => item.operationId === currentId)?.revision || "Unknown"}</code>,
+          to: <code className="text-xs">{revision.trim() || "Choose a revision"}</code>,
+        }]} />
+        <FormField hint="Review the diff first. An owner must approve the plan before you can apply it." label="Git revision" htmlFor="rollout-git-revision">
           <Combobox id="rollout-git-revision" accessibilityLabel="Git revision" value={revision} onValueChange={(value) => setRevision(value ?? "")} inputValue={revision} onInputValueChange={setRevision} allowCustomValue placeholder="branch, tag, or commit SHA" disabled={!canApprove || blocked} emptyMessage="Any branch, tag or commit SHA is accepted">
             {suggestions.map((value) => <Combobox.Item key={value} value={value} label={value} />)}
           </Combobox>

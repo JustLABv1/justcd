@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { FormSelect } from "@/components/form-select"
 import { Card } from "@/components/panelui/card"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
@@ -106,6 +107,16 @@ export function ClusterAgentActivity({
       clearTimeout(timer)
     }
   }, [cluster.id, workspaceId, refreshKey])
+  const [filter, setFilter] = useState("all")
+  const tasks = status?.activity ?? []
+  const counts = (state: Activity["state"]) => tasks.filter(task => task.state === state).length
+  const failed = counts("failed")
+  const unknown = counts("unknown")
+  const expired = counts("expired")
+  const problemCount = failed + unknown + expired
+  const visible = tasks.filter(task => filter === "all" || (filter === "issues"
+    ? ["failed", "expired", "unknown"].includes(task.state)
+    : task.state === filter))
   const activityColumns: GridColumn<Activity>[] = [
     {
       id: "time",
@@ -140,7 +151,7 @@ export function ClusterAgentActivity({
             variant={
               task.state === "succeeded"
                 ? "success"
-                : ["failed", "unknown"].includes(task.state)
+                : ["failed", "unknown", "expired"].includes(task.state)
                   ? "destructive"
                   : "warning"
             }
@@ -231,7 +242,7 @@ export function ClusterAgentActivity({
             <p>Last request failure: {when(status.summary.lastFailureAt)}</p>
           )}
         </div>
-        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        <Button size="sm" variant="outline" onClick={() => { setFilter("all"); setOpen(true) }}>
           Agent activity<span className="sr-only"> for {cluster.name}</span>
         </Button>
       </div>
@@ -241,7 +252,7 @@ export function ClusterAgentActivity({
         open={open}
         onOpenChange={setOpen}
         title={`Agent activity · ${cluster.name}`}
-        description="Latest 100 tasks from the last seven days, scoped to this workspace. Unknown outcomes require checking live state before retrying."
+        description="Last 7 days · Up to 100 recent workspace tasks"
       >
         {error ? (
           <LoadErrorNotice inline
@@ -251,6 +262,19 @@ export function ClusterAgentActivity({
           />
         ) : (
           <div className="space-y-4">
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <Badge variant={failed ? "destructive" : "outline"}>{failed} failed</Badge>
+                <Badge variant={unknown ? "warning" : "outline"}>{unknown} unknown</Badge>
+                <Badge variant={expired ? "warning" : "outline"}>{expired} expired</Badge>
+              </div>
+              {unknown > 0 && <p className="text-sm text-warning-foreground dark:text-warning">Check live cluster state before retrying tasks with an unknown outcome.</p>}
+              <FormSelect ariaLabel="Filter by task outcome" value={filter} onValueChange={setFilter} items={[
+                { value: "all", label: `All tasks (${tasks.length})` },
+                { value: "issues", label: `Needs attention (${problemCount})` },
+                ...["failed", "unknown", "expired", "running", "queued", "succeeded"].map(value => ({ value, label: stateLabel(value as Activity["state"]) })),
+              ]} />
+            </div>
             <dl className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <dt className="text-muted-foreground">
@@ -265,14 +289,14 @@ export function ClusterAgentActivity({
             </dl>
             <div className="hidden sm:block">
               <DataGridList
-                rows={status?.activity ?? []}
+                key={filter} rows={visible}
                 columns={activityColumns}
-                emptyTitle="No recent activity"
-                emptyDescription="Tasks appear here when JustCD requests Kubernetes discovery, tests, or deployment work."
+                emptyTitle={tasks.length ? "No matching tasks" : "No recent activity"}
+                emptyDescription={tasks.length ? "Choose another outcome." : "Tasks appear here when JustCD requests Kubernetes discovery, tests, or deployment work."}
               />
             </div>
             <Card size="sm" className="sm:hidden"><ul className="divide-y">
-              {(status?.activity ?? []).map((task) => (
+              {visible.map((task) => (
                 <li key={task.id} className="space-y-3 p-3 text-sm">
                   <div className="space-y-1">
                     <p className="font-medium">
@@ -291,10 +315,9 @@ export function ClusterAgentActivity({
                   {task.applicationId && activityColumns[3].cell(task)}
                 </li>
               ))}
-              {!status?.activity?.length && (
+              {!visible.length && (
                 <li className="p-4 text-sm text-muted-foreground">
-                  No recent activity. Tasks appear when JustCD requests
-                  Kubernetes discovery, tests, or deployment work.
+                  {tasks.length ? "No matching tasks. Choose another outcome." : "No recent activity."}
                 </li>
               )}
             </ul></Card>

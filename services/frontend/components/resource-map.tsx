@@ -161,7 +161,8 @@ function OpenInspector({ open }: { open: boolean }) {
   return null
 }
 
-export function ResourceMap({ cluster, queuedPlan, reconnecting = false, application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts, canSyncResources = false, onSyncResource, syncingResource }: {
+export function ResourceMap({ inspection, cluster, queuedPlan, reconnecting = false, application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts, canSyncResources = false, onSyncResource, syncingResource }: {
+  inspection?: { id: string } | null
   cluster?: ClusterStatus
   queuedPlan?: PlanRecord
   reconnecting?: boolean
@@ -188,6 +189,17 @@ export function ResourceMap({ cluster, queuedPlan, reconnecting = false, applica
   const [resizing, setResizing] = useState(false)
   const [showAttention, setShowAttention] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const [lastInspection, setLastInspection] = useState<typeof inspection>(null)
+  if (inspection && lastInspection !== inspection) {
+    setLastInspection(inspection)
+    setSelectedId(inspection.id)
+    setQuery("")
+    setMode("all")
+    setFocus(false)
+  }
+  useEffect(() => {
+    if (inspection) root.current?.scrollIntoView({ block: "nearest" })
+  }, [inspection])
   const graph = useMemo(() => topology ?? fallback(plan, inventory), [topology, plan, inventory])
   const healthFor = (node: TopologyNode) => health(node)
   const toneFor = (node: TopologyNode) => healthTone(node)

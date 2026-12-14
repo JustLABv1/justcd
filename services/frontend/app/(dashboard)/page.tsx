@@ -26,7 +26,7 @@ import { SyncHistoryChartView } from "@/components/application/sync-history-char
 import { useSyncHistory } from "@/hooks/use-sync-history"
 import { summarizeSyncHistory } from "@/lib/sync-history"
 import { ago } from "@/lib/relative-time"
-import { applicationAttentionReason, attentionTab, tabActionLabel } from "@/lib/application-status"
+import { applicationAttentionReason, attentionTab, isPaused, tabActionLabel } from "@/lib/application-status"
 import { clusterHealth, gitSourceHealth, isCheckStalled, type ConnectionHealth } from "@/lib/connection-health"
 import type { TriageSeverity } from "@/lib/types"
 
@@ -61,6 +61,7 @@ export default function OverviewPage() {
   const model = useMemo(() => {
     const attention = applications.filter(needsAttention)
     const synced = applications.filter(isApplicationHealthy).length
+    const paused = applications.filter(isPaused).length
     const other = applications.length - attention.length - synced
     const stalled = applications.filter((app) => isCheckStalled(app, now) && !needsAttention(app))
     const rows: ConnectionRow[] = [
@@ -74,14 +75,14 @@ export default function OverviewPage() {
         health: gitSourceHealth(source, applications),
       })),
     ].sort((a, b) => ["critical", "warning", "unknown", "healthy"].indexOf(a.health.level) - ["critical", "warning", "unknown", "healthy"].indexOf(b.health.level))
-    return { attention, synced, other, stalled, rows }
+    return { attention, synced, paused, other, stalled, rows }
   }, [applications, health, now])
 
   const total = applications.length
   const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""
   const listHref = (status?: string) => (workspaceId ? `/applications${qs}${status ? `&status=${status}` : ""}` : "/workspaces")
   const connectionsHref = workspaceId ? `/workspaces/${workspaceId}/connections/git-sources` : "/workspaces"
-  const { attention, synced, stalled, rows } = model
+  const { attention, synced, paused, stalled, rows } = model
   const triage = useTriage(workspaceId ?? "")
   const ranked = new Set(triage.triage?.items.map((item) => item.applicationId) ?? [])
   // Applications ranked by triage are shown there; the rest (for example stalled checks) keep the plain rows.
@@ -186,6 +187,7 @@ export default function OverviewPage() {
           <SummaryKpis
             total={total}
             healthy={synced}
+            paused={paused}
             approvals={health.approvals.length}
             failedSyncs={failedSyncs}
             connections={{ total: rows.length, problems: problems.length, critical: problems.some((row) => row.health.level === "critical"), loaded: health.loaded }}

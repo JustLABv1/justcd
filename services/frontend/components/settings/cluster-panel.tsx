@@ -106,6 +106,7 @@ export function ClusterPanel({
   const [statusError, setStatusError] = useState<unknown | null>(null)
   const [statusTick, setStatusTick] = useState(0)
   const [agentClusterId, setAgentClusterId] = useState<string | null>(null)
+  const [pausing, setPausing] = useState<Cluster | null>(null)
   const agentCluster = clusters.find((item) => item.id === agentClusterId) ?? null
 
   useEffect(() => {
@@ -157,6 +158,14 @@ export function ClusterPanel({
     }
   }
 
+  async function resume(cluster: Cluster) {
+    await action(
+      () => apiPost<Cluster>(`/api/v1/clusters/${encodeURIComponent(cluster.id)}/resume`, {}),
+      `Deployments to ${cluster.name} resumed. Waiting syncs continue.`,
+      (updated) => onUpdated({ ...cluster, ...updated, syncPausedAt: undefined, syncPausedByName: undefined, syncPauseReason: undefined }),
+    )
+  }
+
   return (
     <div className="space-y-6">
       {statusError != null && <LoadErrorNotice error={statusError} title="Could not load test results and default credentials" onRetry={retryStatus} />}
@@ -185,6 +194,11 @@ export function ClusterPanel({
                   ? [{ label: "Default credential", onSelect: () => setCredentialCluster(cluster), disabled: busy }]
                   : []),
                 ...(canEdit ? [{ label: "Edit", onSelect: () => setEditing(cluster), disabled: busy }] : []),
+                ...(canEdit
+                  ? [cluster.syncPausedAt
+                      ? { label: "Resume deployments", separatorBefore: true, onSelect: () => void resume(cluster), disabled: busy }
+                      : { label: "Pause deployments", separatorBefore: true, onSelect: () => setPausing(cluster), disabled: busy }]
+                  : []),
                 ...(canDelete
                   ? [deleteItem({
                       name: cluster.name,
@@ -209,6 +223,7 @@ export function ClusterPanel({
                   subtitle={cluster.connectionMode === "agent" ? "Outbound cluster agent" : cluster.apiServer}
                   badges={
                     <>
+                      {cluster.syncPausedAt && <Badge variant="warning">Deployments paused</Badge>}
                       {cluster.shared
                         ? <Badge variant="info" >Shared by {cluster.ownerWorkspaceName ?? "another workspace"}</Badge>
                         : <Badge variant="outline" >{cluster.workspaceId ? "Private to this workspace" : "Instance-owned"}</Badge>}
@@ -260,6 +275,9 @@ export function ClusterPanel({
                     />
                   }
                 >
+                  {cluster.syncPausedAt && <p className="mb-2 text-sm text-muted-foreground">
+                    Paused{cluster.syncPausedByName ? ` by ${cluster.syncPausedByName}` : ""} on {new Date(cluster.syncPausedAt).toLocaleString()}{cluster.syncPauseReason ? `: ${cluster.syncPauseReason.replace(/[.!?]?$/, (end) => end || ".")}` : "."} Syncs to this cluster wait until it is resumed.
+                  </p>}
                   {info && <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     <span>{info.bindings.length} {info.bindings.length === 1 ? "namespace" : "namespaces"}</span>
                     <span>{info.checks?.length ?? info.bindings.filter(b => b.result).length} tested</span>
@@ -317,6 +335,14 @@ export function ClusterPanel({
             onUpdated(cluster)
             setCredentialByCluster((current) => ({ ...current, [cluster.id]: credentialId }))
           }}
+        />
+      )}
+      {pausing && (
+        <PauseClusterDialog
+          cluster={pausing}
+          action={action}
+          onClose={() => setPausing(null)}
+          onPaused={(cluster) => onUpdated({ ...pausing, ...cluster })}
         />
       )}
       {agentCluster && (
@@ -407,6 +433,45 @@ function DefaultCredentialDialog({ cluster, workspace, workspaceCredentials, act
         <DialogFooter>
           <DialogCancel disabled={saving} />
           <Button type="submit" loading={saving} loadingText="Saving…" disabled={!loaded || workspace.role !== "owner"}>Save changes</Button>
+        </DialogFooter>
+      </form>
+    </AppDialog>
+  )
+}
+
+function PauseClusterDialog({ cluster, action, onClose, onPaused }: {
+  cluster: Cluster
+  action: ActionRunner
+  onClose: () => void
+  onPaused: (cluster: Cluster) => void
+}) {
+  const { saving, track } = useSaving()
+  const [reason, setReason] = useState("")
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await track(action(
+      () => apiPost<Cluster>(`/api/v1/clusters/${encodeURIComponent(cluster.id)}/pause`, { reason: reason.trim() }),
+      `Deployments to ${cluster.name} paused.`,
+      onPaused,
+    ))
+    if (ok) onClose()
+  }
+  return (
+    <AppDialog
+      open
+      onOpenChange={(open) => { if (!open) onClose() }}
+      busy={saving}
+      size="md"
+      title={`Pause deployments to ${cluster.name}`}
+      description="Automatic syncs stop for every application on this cluster, in every workspace that uses it. New and queued syncs wait until you resume, including emergency overrides. Running syncs finish. Each application's own settings stay unchanged."
+    >
+      <form className="space-y-5" onSubmit={submit}>
+        <FormField label="Reason" htmlFor="cluster-pause-reason" hint="Optional. Shown on the cluster and in the audit log.">
+          <Textarea id="cluster-pause-reason" value={reason} maxLength={1000} placeholder="Node pool upgrade, incident, maintenance…" onChange={(event) => setReason(event.target.value)} />
+        </FormField>
+        <DialogFooter>
+          <DialogCancel disabled={saving} />
+          <Button type="submit" loading={saving} loadingText="Pausing…">Pause deployments</Button>
         </DialogFooter>
       </form>
     </AppDialog>

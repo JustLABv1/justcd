@@ -14,6 +14,7 @@ import (
 	"github.com/justlab/justcd/services/backend/internal/kube"
 	"github.com/justlab/justcd/services/backend/internal/observability"
 	"github.com/justlab/justcd/services/backend/internal/render"
+	"github.com/justlab/justcd/services/backend/internal/schedule"
 	"github.com/justlab/justcd/services/backend/internal/store"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -356,6 +357,20 @@ func (s *Service) executeQueuedOperation(ctx context.Context, operation store.Op
 	if operation.ScheduleOverrideReason != "" {
 		if err := s.Store.CheckScheduleOverrideOwner(ctx, app.WorkspaceID, operation.ScheduleOverrideActorID); err != nil {
 			return finishFailure(err, "failed")
+		}
+		// The override bypasses windows and freezes, never a pause.
+		hold, err := s.Store.PauseHold(ctx, app.ID)
+		if err != nil {
+			return finishFailure(err, "failed")
+		}
+		if hold != "" {
+			decision := schedule.Decision{Reasons: []string{hold}}
+			if err := s.Store.DeferScheduledOperation(ctx, operationID, decision); err != nil {
+				return finishFailure(err, "failed")
+			}
+			operation.Status, operation.Message = "queued", "Waiting for deployment schedule"
+			operation.WaitingReasons, operation.NextAllowedAt = decision.Reasons, nil
+			return operation, nil
 		}
 	} else {
 		decision, err := s.Store.ApplicationSchedule(ctx, app.ID)

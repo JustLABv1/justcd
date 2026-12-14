@@ -3,6 +3,7 @@
 import { PublishingProgress, usePublication } from "@/components/applications/publishing-progress"
 import { isPublishingInProgress } from "@/lib/publishing-status"
 import { Alert } from "@/components/panelui/alert"
+import { PauseApplicationDialog, PausedNotice } from "@/components/application/pause-controls"
 import { Badge } from "@/components/panelui/badge"
 import { AIAssistant } from "@/components/ai-assistant"
 import { scheduleHold } from "@/lib/run-progress"
@@ -56,6 +57,7 @@ export default function ApplicationDetailPage() {
   const toast = useToast()
   const [application, setApplication] = useState<Application | null>(null)
   const [branchTestOpen, setBranchTestOpen] = useState(false)
+  const [pauseOpen, setPauseOpen] = useState(false)
   const [convertOpen, setConvertOpen] = useState(false)
   const [kustomization, setKustomization] = useState<{ namespace: string; commit: string } | null>(null)
   const [kustomizationError, setKustomizationError] = useState<unknown | null>(null)
@@ -845,7 +847,8 @@ export default function ApplicationDetailPage() {
         ] : []),
         ...(canApprove && !application.decommissioning && !application.repositoryConfigurationId ? [{ label: "Edit application", icon: Edit02Icon, separatorBefore: !canUploadSource, disabled: busy || hasPendingOperation || Boolean(application.branchTest), onSelect: () => router.push(`/applications/${applicationID}/edit`) }] : []),
         ...(canApprove && !application.branchTest ? [{ label: "Test branch…", icon: TestTubeIcon, disabled: busy || hasPendingOperation || application.decommissioning || Boolean(application.configurationMissing) || Boolean(application.rollbackResumeAvailable) || Boolean(application.applicationGroupId), onSelect: () => setBranchTestOpen(true) }] : []),
-        ...(canApprove && !application.autoSyncPaused ? [{ label: "Pause auto-sync", icon: PauseIcon, separatorBefore: true, disabled: busy || hasPendingOperation, onSelect: () => void pauseSync() }] : []),
+        ...(canApprove && !application.pausedAt && !application.decommissioning ? [{ label: "Pause application…", icon: PauseIcon, separatorBefore: true, disabled: busy, onSelect: () => setPauseOpen(true) }] : []),
+        ...(canApprove && !application.autoSyncPaused ? [{ label: "Pause auto-sync only", icon: PauseIcon, separatorBefore: Boolean(application.pausedAt || application.decommissioning), disabled: busy || hasPendingOperation, onSelect: () => void pauseSync() }] : []),
       ]} />
     </>
 
@@ -864,6 +867,7 @@ export default function ApplicationDetailPage() {
     </ScrollHeader.Large>
     {error != null && <ErrorNotice error={error} />}
     {/* Runtime health lives in the App health card; the digest holds what needs an action. */}
+    {application && <PausedNotice application={application} canManage={canApprove} onResumed={setApplication} />}
     {application && <AttentionBar compact={activeTab !== "topology"} operation={!loading && visibleOperation?.status === "failed" && !(activeTab === "changes" && visibleOperation.planId === activePlan?.id) ? operationBar(true) : undefined} application={application} latestOperation={latestOperation} canDeploy={canDeploy} onRetryReconciliation={() => void retryReconciliation()} onViewActivity={activeTab === "activity" ? undefined : () => selectTab("activity")} canApprove={canApprove} busy={busy} hasPendingOperation={hasPendingOperation} pendingAction={pendingAction} plansError={plansError} retryingPlans={retryingPlans} onRetryPlans={() => void retryPlans()}
         conflictCount={ownershipConflict ? ownershipConflicts.length : 0} onReviewConflicts={() => setConflictOpen(true)}
         namespaceMismatch={namespaceMismatch} kustomizeNamespace={kustomization?.namespace} onReviewNamespaceSetting={() => selectTab("settings", "render")}
@@ -886,6 +890,7 @@ export default function ApplicationDetailPage() {
           </TabsTrigger>)}
         </TabsList>}
 
+    {application && canApprove && <PauseApplicationDialog application={application} open={pauseOpen} onOpenChange={setPauseOpen} onPaused={setApplication} />}
     {application && manualPublication && canApprove && <ConvertToProfileDialog open={convertOpen} onOpenChange={setConvertOpen} applicationId={application.id} workspaceId={application.workspaceId} />}
     {application && <BranchTestControls open={branchTestOpen} onOpenChange={setBranchTestOpen} application={application} canManage={canApprove} disabled={busy || hasPendingOperation} onSettings={() => selectTab("settings")} onReview={() => void createPlan()} onChanged={async (updated) => {
       if (updated.id !== applicationID) { router.push(`/applications/${updated.id}`); return }

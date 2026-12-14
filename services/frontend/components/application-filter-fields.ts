@@ -39,7 +39,7 @@ export function readApplicationField(app: WorkspaceApplication, field: string): 
     case "namespace": return app.namespaces.map((item) => item.namespace)
     case "status": return [needsAttention(app) ? "attention" : isApplicationHealthy(app) ? "healthy" : "other"]
     case "health": return [app.health]
-    case "reconciliation": return [app.autoSyncPaused ? "paused" : "active"]
+    case "reconciliation": return [app.autoSyncPaused || app.clusterSyncPaused ? "paused" : "active"]
     case "syncPolicy": return [app.syncPolicy]
     case "renderer": return [app.renderer]
     case "revision": return [app.revision]

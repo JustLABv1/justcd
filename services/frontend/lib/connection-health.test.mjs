@@ -27,6 +27,7 @@ test("stalled checks respect the polling interval", () => {
   assert.equal(isCheckStalled(app({ lastCheckedAt: "2026-10-02T11:59:00Z" }), now), false)
   assert.equal(isCheckStalled(app({ lastCheckedAt: "2026-10-02T11:00:00Z" }), now), true)
   assert.equal(isCheckStalled(app({ lastCheckedAt: "2026-10-02T11:00:00Z", autoSyncPaused: true }), now), false)
+  assert.equal(isCheckStalled(app({ lastCheckedAt: "2026-10-02T11:00:00Z", clusterSyncPaused: true }), now), false)
   assert.equal(overallLevel(["healthy", "warning", "critical"]), "critical")
 })
 

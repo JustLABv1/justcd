@@ -969,6 +969,31 @@ paths:
       summary: Bind a workspace to a namespace and optional credential
       responses:
         '201': { description: Namespace binding }
+  /clusters/{clusterID}/pause:
+    post:
+      summary: Pause all deployments to a cluster (owning workspace owner; instance administrator for legacy clusters)
+      description: Stops automatic reconciliation for every application on the cluster and holds queued and new operations, including those with an emergency schedule override. Running operations finish. Each application's own pause state is unchanged.
+      parameters:
+        - { name: clusterID, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Cluster paused }
+        '409': { description: Cluster is already paused }
+  /clusters/{clusterID}/resume:
+    post:
+      summary: Resume deployments to a paused cluster
+      parameters:
+        - { name: clusterID, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Cluster resumed; held operations are re-evaluated }
+        '409': { description: Cluster is not paused }
   /clusters/{clusterID}/test:
     post:
       summary: Run and persist Kubernetes permission self-tests for a namespace
@@ -1286,6 +1311,25 @@ paths:
       responses:
         '200': { description: Favorite flag saved }
         '403': { description: Workspace access denied }
+  /applications/{applicationID}/pause-state:
+    put:
+      summary: Pause or resume an application (workspace owner)
+      description: A paused application holds every deployment, including emergency schedule overrides, and is left out of health statistics and triage. Running operations finish. Its sync policy and auto-sync state are unchanged. Unlike auto-sync pause, JustCD never sets this state itself.
+      parameters:
+        - { name: applicationID, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paused]
+              properties:
+                paused: { type: boolean }
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Updated application }
+        '409': { description: Application is already in the requested state }
   /applications/{applicationID}/pause:
     post:
       summary: Pause automatic reconciliation (workspace owner; rejects active operations)

@@ -169,7 +169,7 @@ export function ScheduledOperationActions({ operation, canOverride, canCancel, o
   if (operation.status !== "queued") return null
   const restricted = Boolean(operation.scheduleDeferred && !operation.scheduleOverrideReason)
   const actions = <>
-    {canCancel && <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void cancel()}>Cancel queued apply</Button>}
+    {canCancel && <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void cancel()}>Cancel queued sync</Button>}
     {canOverride && !operation.scheduleOverrideReason && Boolean(operation.waitingReasons?.length) && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setError(null); setOpen(true) }}>Emergency override</Button>}
   </>
   return <div className="space-y-3 text-sm">
@@ -180,9 +180,14 @@ export function ScheduledOperationActions({ operation, canOverride, canCancel, o
       <div className="flex flex-wrap gap-2">{actions}</div>
     </>}
     {error !== null && !open && <p role="alert" className="text-destructive">{errorMessage(error)}</p>}
-    <AppDialog open={open} onOpenChange={setOpen} title="Emergency schedule override" description="Allow this queued apply to bypass workspace and application windows and freezes. The reason and your identity are recorded in the audit log. Plan and approval checks still apply." busy={busy} size="md">
+    <AppDialog open={open} onOpenChange={setOpen} title="Emergency schedule override" busy={busy} size="md">
       <form className="space-y-4" onSubmit={(event) => void override(event)}>
-        <FormField label="Required reason" htmlFor={id}><Textarea id={id} required maxLength={1000} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></FormField>
+        <ScheduleWarning reasons={operation.waitingReasons ?? []} nextAllowedAt={operation.nextAllowedAt} />
+        <div className="space-y-1 text-sm">
+          <p className="font-medium">Bypass workspace and application schedules for this sync only.</p>
+          <p className="text-muted-foreground">Plan and approval checks still apply.</p>
+        </div>
+        <FormField hint="Your identity and reason will be recorded in the audit log." label="Required reason" htmlFor={id}><Textarea id={id} required maxLength={1000} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></FormField>
         {error !== null && <p role="alert" className="text-destructive">{errorMessage(error)}</p>}
         <DialogFooter><DialogCancel disabled={busy} /><Button type="submit" disabled={!reason.trim()} loading={busy}>Record emergency override</Button></DialogFooter>
       </form>

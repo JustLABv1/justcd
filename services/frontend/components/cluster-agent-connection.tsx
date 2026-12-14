@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Copy01Icon, Delete02Icon, Tick02Icon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons"
+import { Disclosure } from "@/components/ui/collapsible"
 import { AppDialog } from "@/components/app-dialog"
 import { ActionMenu } from "@/components/action-menu"
 import { Badge } from "@/components/panelui/badge"
@@ -71,18 +72,26 @@ export function ClusterAgentConnection({ cluster, workspace, canManage, onModeCh
   }
   return <>
     {!controlled && <Button size="sm" type="button" variant="outline" onClick={() => { setError(null); setOpen(true) }}>{cluster.connectionMode === "agent" ? "Agent connection" : "Set up agent connection"}</Button>}
-    <AppDialog variant="info" open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setToken(""); setShowToken(false); setCopied(false); setError(null) } }} busy={busy} title={`Agent connection · ${cluster.name}`} description="Install an agent inside this cluster. It connects outbound to JustCD over HTTPS and uses local Kubernetes credentials.">
+    <AppDialog variant="info" open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setToken(""); setShowToken(false); setCopied(false); setError(null) } }} busy={busy} title={`Agent connection · ${cluster.name}`}>
       <div className="space-y-5">
         {error != null && <div role="alert" className="flex items-start justify-between gap-3 text-sm text-destructive"><span>{errorMessage(error)}</span><ErrorDetailsButton error={error} /></div>}
-        {status && <div role="status" className="text-sm"><div className="flex flex-wrap items-center gap-2"><p className="font-medium">{status.mode === "direct" ? "Direct API connection" : "Agent connection"}</p>{status.mode === "agent" && <Badge size="sm"  variant={status.agent?.revoked ? "destructive" : status.online ? "success" : "warning"}>{status.agent?.revoked ? "Revoked" : status.online ? "Online" : "Offline · waiting for connection"}</Badge>}</div>{status.agent?.lastSeenAt && <p className="mt-1 text-sm text-muted-foreground">Last seen {new Date(status.agent.lastSeenAt).toLocaleString()} · v{status.agent.version}</p>}{status.agent?.clusterUid && <p className="mt-1 break-all text-sm text-muted-foreground">Cluster UID: {status.agent.clusterUid}</p>}</div>}
-        {canManage && <>
+        {status && <div role="status" className="space-y-2 rounded-xl border p-3 text-sm [overflow-wrap:anywhere]"><div className="flex flex-wrap items-center gap-2"><p className="font-medium">{status.mode === "direct" ? "Direct API connection" : "Agent connection"}</p>{status.mode === "agent" && <Badge size="sm"  variant={status.agent?.revoked ? "destructive" : status.online ? "success" : "warning"}>{status.agent?.revoked ? "Revoked" : status.online ? "Online" : "Offline · waiting for connection"}</Badge>}</div>{status.agent?.lastSeenAt && <p className="mt-1 text-sm text-muted-foreground">Last seen {new Date(status.agent.lastSeenAt).toLocaleString()} · v{status.agent.version}</p>}
+          {status.mode === "agent" && !status.online && <p>{status.agent?.revoked ? "A new enrollment is required." : "Check the agent pod and its HTTPS connection to JustCD."}</p>}
+          {status.mode === "direct" && <p className="text-muted-foreground">An agent connects outbound over HTTPS using local Kubernetes credentials.</p>}
+        </div>}
+        {!status && !error && <p role="status">Checking connection…</p>}
+        {canManage && status && !token && <Disclosure key={status.mode} defaultOpen={status.mode === "direct" || !!status.agent?.revoked} summary={status.mode === "direct" ? "Set up an agent" : "Enroll a replacement agent"}>
+          <div className="space-y-3">
+          <h3 className="text-sm font-medium">1. Choose access profiles</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField label="Namespace access profile" htmlFor={`agent-default-${cluster.id}`} hint="Must match a locally configured profile."><Input id={`agent-default-${cluster.id}`} value={defaultProfile} onChange={(event) => setDefaultProfile(event.target.value)} maxLength={64} /></FormField>
             <FormField label="Cluster-scope profile (optional)" htmlFor={`agent-cluster-${cluster.id}`} hint={managedProfile ? "Provisioning uses the local lifecycle. Cluster-scope workload access is disabled." : "Needed to create preview namespaces or manage cluster resources."}><Input id={`agent-cluster-${cluster.id}`} disabled={!!managedProfile} value={clusterProfile} onChange={(event) => setClusterProfile(event.target.value)} maxLength={64} /></FormField>
           </div>
-          <ConfirmDisclosure trigger={status?.mode === "agent" ? "Create new enrollment token" : "Enable agent connection"} title="Enable agent connection" description="This switches Kubernetes requests to the agent and invalidates existing plans. A new token revokes the previous agent identity. Deployments will wait until the agent is connected." confirmLabel="Create enrollment token" triggerVariant="default" confirmVariant="default" disabled={busy || !defaultProfile} onConfirm={enroll} />
-        </>}
+          <ConfirmDisclosure trigger={status?.mode === "agent" ? "Create new enrollment token" : "Enable agent connection"} title={status.mode === "agent" ? "Replace agent identity?" : "Enable agent connection?"} description="This switches Kubernetes requests to the agent and invalidates existing plans. A new token revokes the previous agent identity. Deployments will wait until the agent is connected." confirmLabel="Create enrollment token" triggerVariant="default" confirmVariant="default" disabled={busy || !defaultProfile} onConfirm={enroll} />
+          </div>
+        </Disclosure>}
         {token && <div className="space-y-3">
+          <h3 className="text-sm font-medium">2. Save the enrollment token before closing</h3>
           <FormField label="One-use enrollment token" htmlFor={`agent-token-${cluster.id}`} hint={`Expires ${new Date(expiresAt).toLocaleTimeString()}. Copy it now; it disappears when this dialog closes.`}>
             <div className="flex items-center gap-2">
               <Input id={`agent-token-${cluster.id}`} type={showToken ? "text" : "password"} value={token} readOnly autoComplete="off" className="font-mono" />
@@ -91,11 +100,15 @@ export function ClusterAgentConnection({ cluster, workspace, canManage, onModeCh
             </div>
             <span role="status" aria-live="polite" className="sr-only">{copied ? "Enrollment token copied to clipboard" : ""}</span>
           </FormField>
+          <h3 className="text-sm font-medium">3. Install the agent</h3>
           <p className="text-sm">Create a Secret with key <code>enrollmentToken</code>, then install <code>charts/justcd-agent</code> with your HTTPS JustCD URL and that Secret’s name.</p>
           <dl className="text-sm"><dt className="text-muted-foreground">Local profile workspace ID</dt><dd className="break-all font-mono">{workspace.id}</dd></dl>
           <p className="text-sm text-muted-foreground">Set the profile’s namespaces locally. The agent enforces this allowlist and Kubernetes RBAC. Keep the identity volume when restarting or upgrading.</p>
         </div>}
+        {(status?.agent?.clusterUid || !!status?.agent?.profiles.length) && <Disclosure summary="Cluster identity and access profiles">
+          {status.agent?.clusterUid && <p className="break-all text-xs text-muted-foreground">Cluster UID · {status.agent.clusterUid}</p>}
         {!!status?.agent?.profiles.length && <div className="space-y-3"><h3 className="text-sm font-medium">Reported local profiles</h3>{status.agent.profiles.map((profile) => <div key={profile.name} className="space-y-1 break-words text-sm text-muted-foreground"><p><span className="font-medium text-foreground">{profile.name}</span> · {profile.clusterScope ? "Cluster scope" : profile.namespaces.join(", ") || "No namespaces"}</p>{profile.deploymentCredentials ? <><p>Short-lived namespace credentials · justcd-deployer · requested lifetime {profile.deploymentCredentials.lifetimeSeconds} seconds</p><p>Provisioning: {profile.deploymentCredentials.provisioning ? `automatic (${profile.deploymentCredentials.provisioning.platform || "kubernetes"}) · deployment role ${profile.deploymentCredentials.provisioning.deploymentClusterRole}` : "administrator-prepared namespaces and deployment RBAC"}. Namespace deletion: {profile.deploymentCredentials.provisioning?.deleteNamespaces ? "exclusively owned namespaces after application cleanup" : "disabled"}. Tokens remain inside the agent.</p><p>Audience: {profile.deploymentCredentials.audience || "Kubernetes API default"}. Run namespace verification to check credential availability and deployment access.</p></> : <p>Credentials: local service account or configured token file.</p>}</div>)}<p className="text-xs text-muted-foreground">Policy is configured by the cluster operator. Re-enroll after changing local profiles to update this report.</p></div>}
+        </Disclosure>}
         {!!status?.environments?.length && <div className="space-y-3"><h3 className="text-sm font-medium">Namespace environments</h3>{status.environments.map((environment) => <div key={environment.namespace} className="space-y-1 text-sm"><p className="flex flex-wrap items-center gap-2"><span className="break-all font-medium">{environment.namespace}</span><Badge size="sm" variant={environment.status.phase === "failed" ? "destructive" : environment.status.phase === "ready" ? "success" : "warning"}>{environment.status.phase}</Badge></p><p className="text-muted-foreground">{environment.status.shared ? "Shared namespace · preserved on deletion" : environment.status.managed ? "Managed namespace with recorded ownership" : "Administrator-prepared namespace"}</p>{environment.status.failedPhase && <p>Phase requiring attention: {environment.status.failedPhase}</p>}{environment.status.reason && <p className="break-words text-muted-foreground">{environment.status.reason}</p>}{!!environment.status.resources?.length && <p className="text-muted-foreground">Created resources: {environment.status.resources.join(", ")}</p>}{environment.applicationId && <><p className="text-muted-foreground">Refresh the application plan to retry provisioning. Retry application deletion to complete pending cleanup.</p><Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/applications/${encodeURIComponent(environment.applicationId)}`} />}>View application</Button></>}</div>)}</div>}
         {canManage && status?.mode === "agent" && <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
           <ConfirmDisclosure trigger="Use direct connection" title="Switch to direct API access" description="Revoke the agent and use this connection’s Kubernetes API endpoint and stored credentials. Existing plans must be refreshed." confirmLabel="Use direct connection" triggerVariant="secondary" confirmVariant="default" disabled={busy} onConfirm={() => revoke(true)} />

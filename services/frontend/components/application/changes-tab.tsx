@@ -21,7 +21,7 @@ import { ErrorDetailsButton } from "@/components/error-details"
 import { taskPending } from "@/hooks/background-tasks"
 import { errorMessage, taskError } from "@/lib/api"
 import { RunProgressStages } from "@/components/application/run-progress"
-import { planLifecycleProgress, planRunProgress } from "@/lib/run-progress"
+import { planLifecycleProgress, planRunProgress, scheduleHold } from "@/lib/run-progress"
 import { immutablePaths, planReviewStatus } from "@/lib/plan-review"
 import { ManifestDiff } from "@/components/manifest-diff"
 import { imageScansBranch, usePlanImageScans } from "@/components/application/plan-image-scans"
@@ -240,7 +240,7 @@ export function ChangesTab({ workspaceId, plans, activePlan, onSelectPlan, plans
   const counts = activePlan?.plan.changes.reduce((acc, item) => ({ ...acc, [item.kind]: acc[item.kind] + 1 }), { create: 0, update: 0, delete: 0 })
   const title = activePlan?.plan.rollback ? "Rollback plan & diff" : activePlan?.plan.decommission ? "Deletion plan & diff" : "Plan & diff"
   const description = activePlan?.plan.rollback ? "A rollback is a new reviewed plan that restores a recorded deployment or Git revision." : activePlan?.plan.decommission ? "Every managed resource below will be checked again before it is deleted." : undefined
-  const planInactive = Boolean(activePlan && !planActionable && activePlan.status !== "applied")
+  const planInactive = Boolean(!scheduleHold(operation) && activePlan && !planActionable && activePlan.status !== "applied")
   // The reconciler records a plan without changes as applied; nothing ran, so it is a check, not a deployment.
   const appliedNoop = Boolean(activePlan && activePlan.status === "applied" && activePlan.plan.changes.length === 0 && !activePlan.plan.rollback && !activePlan.plan.decommission)
   // A fresh check that found nothing is the same answer before the reconciler records it:

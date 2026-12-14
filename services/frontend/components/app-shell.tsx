@@ -236,6 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const settingsBase = `/workspaces/${selectedWorkspaceId}/settings`
   const workspaceNavigation: NavItem[] = [
     { href: `/workspaces/${selectedWorkspaceId}/connections`, label: "Connections", icon: Link01Icon, children: [
+      { href: `/workspaces/${selectedWorkspaceId}/connections/overview`, label: "Overview" },
       { href: `/workspaces/${selectedWorkspaceId}/connections/git-sources`, label: "Git sources" },
       { href: `/workspaces/${selectedWorkspaceId}/connections/clusters`, label: "Kubernetes" },
       { href: `/workspaces/${selectedWorkspaceId}/connections/credentials`, label: "Credentials" },
@@ -454,7 +455,7 @@ function pageCrumbs(pathname: string, workspace: Workspace | null, application: 
     if (!parts[1]) return [{ label: "Overview" }]
     const parent = { label: workspace?.name ?? "Workspace", href: `/workspaces/${parts[1]}` }
     const connectionsParent = { label: "Connections", href: `/workspaces/${parts[1]}/connections` }
-    const connectionsLabels: Record<string, string> = { "git-sources": "Git sources", clusters: "Kubernetes", namespaces: "Kubernetes", credentials: "Credentials", shares: "Sharing" }
+    const connectionsLabels: Record<string, string> = { overview: "Overview", "git-sources": "Git sources", clusters: "Kubernetes", namespaces: "Kubernetes", credentials: "Credentials", shares: "Sharing" }
     if (parts[2] === "settings") {
       const labels: Record<string, string> = { general: "General", members: "Members & access", publishing: "Publishing profiles", justscan: "JustScan", policies: "Deployment policies", notifications: "Notifications", ai: "AI" }
       return parts[3] ? [parent, { label: "Settings", href: `/workspaces/${parts[1]}/settings` }, { label: labels[parts[3]] ?? "Settings" }] : [parent, { label: "Settings" }]

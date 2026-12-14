@@ -1,5 +1,6 @@
 "use client"
 
+import { scheduleHold } from "@/lib/run-progress"
 import Link from "next/link"
 import { useEffect, useState, type ReactElement, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -10,6 +11,7 @@ import { StatusBadge, statusTone } from "@/components/ui-kit"
 import { api } from "@/lib/api"
 import { clusterHealth } from "@/lib/connection-health"
 import { ago, runDuration } from "@/lib/relative-time"
+import { runtimeSignal } from "@/lib/topology-map"
 import { summarizeRuntime } from "@/lib/runtime-summary"
 import { runtimeFreshness } from "@/lib/runtime-health"
 import { conciseKubernetesMessage } from "@/lib/kubernetes-message"
@@ -31,7 +33,7 @@ function StatusCard({ label, badge, value, detail, render, loading = false }: { 
         <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-3.5 opacity-0 transition-opacity group-hover/status:opacity-100 group-focus-visible/status:opacity-100" />
       </span>
       {loading ? <Skeleton className="h-10 w-full motion-reduce:animate-none" /> : <>
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{badge}<span className="min-w-0 max-w-full truncate text-sm font-medium">{value}</span></span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{badge}<span className="min-w-0 max-w-full break-words text-sm font-medium">{value}</span></span>
         <span className="block truncate text-xs text-muted-foreground" title={typeof detail === "string" ? detail : undefined}>{detail}</span>
       </>}
     </Card.Content>
@@ -107,10 +109,13 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   onSelectTab: (tab: string) => void
 }) {
   const runtime = summarizeRuntime(topology)
-  const healthStatus = application.healthCondition?.status ?? "Unknown"
+  const freshness = useFreshness(application.healthCondition?.observedAt)
+  const affected = topology?.nodes.filter(node => runtimeSignal(node) === "degraded") ?? []
+  const reported = application.healthCondition?.status ?? "Unknown"
+  const healthStatus = reported === "Healthy" && affected.length ? "Degraded" : reported
   const failing = application.healthCondition?.resources?.find((item) => item.status !== "Healthy")
-  const healthValue = topologyPending ? "Observing…" : runtime.total === 0 ? "No workload checks" : `${runtime.healthy}/${runtime.total} workloads ready`
-  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${conciseKubernetesMessage(failing.message)}` : ""}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health problems reported"
+  const healthValue = topologyPending ? "Observing…" : runtime.total === 0 ? affected.length ? `${affected.length} degraded resources` : "No workload checks" : `${runtime.healthy}/${runtime.total} workloads ready`
+  const healthDetail = failing ? `${failing.identity.kind} ${failing.identity.name} · ${failing.reason}${failing.message ? `: ${conciseKubernetesMessage(failing.message)}` : ""}` : affected.length ? `${affected[0].identity.kind} ${affected[0].identity.name} · ${affected[0].routingHealth?.label || affected[0].health?.reason || "Degraded"}` : runtime.progressing ? `${runtime.progressing} progressing` : application.healthCondition?.message || "No health report available"
   // One signal per record: a green "Synced" beside a worse runtime stays neutral. A sync
   // problem such as Out of Sync keeps its own colour; it is a different record.
   const runtimeWorse = status.runtime.reliable && status.runtime.observed && !["Healthy", "Unknown"].includes(status.runtime.status)
@@ -118,14 +123,18 @@ export function ApplicationStatusStrip({ application, status, topology, topology
   const synced = application.lastSyncedRevision
   const tracking = application.branchTest?.revision ?? application.revision
   const pending = status.pendingChanges
+  const comparisonCurrent = !reconnecting && !freshness.stale && status.runtime.reliable &&
+    status.sync === "synced" && !status.blocked && status.plan.state === "current" && !pending
   const syncDetail = pending > 0 ? `${pending} change${pending === 1 ? "" : "s"} waiting for review`
     : status.plan.state === "stale" || status.plan.state === "expired" ? "Plan out of date · refresh to compare"
       : status.paused ? "Auto-sync paused"
-        : synced ? "Git and cluster match" : "Not deployed yet"
+        : comparisonCurrent ? "No changes in the current plan"
+          : synced ? `Last synced ${synced.slice(0, 7)} · check for changes` : "Not deployed yet"
 
   const activeRun = operations.find((operation) => operation.type !== "resource_action" && ["queued", "running"].includes(operation.status))
   const latest = useLatestDeployment(application.id, operations)
   const deployment = latest?.item
+  const hold = scheduleHold(activeRun)
   const lastValue = activeRun ? `${activeRun.progress?.completed?.length ?? 0} of ${activeRun.progress?.total ?? 0} resources`
     : deployment ? <><span className="font-mono" title={deployment.revision}>{deployment.revision?.slice(0, 7) ?? "–"}</span> · {ago(deployment.finishedAt ?? deployment.startedAt)}</>
       : "–"
@@ -139,18 +148,17 @@ export function ApplicationStatusStrip({ application, status, topology, topology
     : deployment ? [startedBy(deployment, members), duration && `took ${duration}`, deployment.failedResources > 0 && `${deployment.failedResources} resource${deployment.failedResources === 1 ? "" : "s"} failed`].filter(Boolean).join(" · ")
       : operationsError != null ? "Recent runs could not be loaded" : "No deployment has run yet"
 
-  const freshness = useFreshness(application.healthCondition?.observedAt)
   const healthLabel = <span className="flex items-center gap-1.5">App health<span className={`font-normal ${freshness.stale || reconnecting ? "text-warning-foreground dark:text-warning" : ""}`} title={application.healthCondition?.observedAt ? `Observed ${new Date(application.healthCondition.observedAt).toLocaleString()} · updates automatically` : undefined}>· {reconnecting ? "reconnecting" : freshness.label}{application.healthCondition?.status === "Partial" ? " · partial" : ""}</span></span>
 
   return <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3" role="group" aria-label="Application status">
     <StatusCard label={healthLabel} loading={topologyPending && !application.healthCondition} render={<button type="button" onClick={onOpenHealth} aria-label={`App health: ${healthStatus}. Open health details`} />}
-      badge={<StatusBadge status={healthStatus} />} value={healthValue} detail={healthDetail} />
+      badge={<StatusBadge status={healthStatus} tone={healthStatus === "Healthy" && (reconnecting || freshness.stale) ? "neutral" : undefined} />} value={healthValue} detail={healthDetail} />
     <StatusCard label="Sync status" render={<button type="button" onClick={() => onSelectTab("changes")} aria-label={`Sync status: ${status.sync.replaceAll("_", " ")}. Open changes`} />}
-      badge={<StatusBadge status={status.sync} tone={runtimeWorse && statusTone(status.sync) === "success" ? "neutral" : undefined} />}
+      badge={<StatusBadge status={status.sync} tone={(runtimeWorse || !comparisonCurrent) && statusTone(status.sync) === "success" ? "neutral" : undefined} />}
       value={<>{tracking}{synced ? <> → <span className="font-mono" title={synced}>{synced.slice(0, 7)}</span></> : ""}</>}
-      detail={syncDetail} />
-    <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab("activity")} aria-label="Last sync. Open history" />}
-      badge={activeRun ? <StatusBadge status={activeRun.status} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
-      value={lastValue} detail={lastDetail} />
+      detail={hold ? "Changes queued for deployment" : syncDetail} />
+    <StatusCard label={activeRun ? "Current sync" : "Last sync"} loading={operationsPending || (!activeRun && latest === null)} render={<button type="button" onClick={() => onSelectTab(hold ? "changes" : "activity")} aria-label={hold ? `${hold.reason}. ${hold.timing}. Open changes` : "Last sync. Open history"} />}
+      badge={activeRun ? <StatusBadge status={activeRun.status} tone={hold ? "warning" : undefined} /> : deployment && outcome ? <StatusBadge status={outcome.label} tone={outcome.tone} /> : <StatusBadge status="Never synced" tone="neutral" />}
+      value={hold?.reason ?? lastValue} detail={hold?.timing ?? lastDetail} />
   </div>
 }

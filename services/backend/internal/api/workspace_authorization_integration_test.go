@@ -85,6 +85,46 @@ func TestIntegrationWorkspaceOwnersCanCreatePrivateConnections(t *testing.T) {
 	if got := workspaceAuthorizationRequest(server.createGitSource, "workspace-auth-owner", gitSourceBody).Code; got != http.StatusCreated {
 		t.Errorf("workspace owner Git source creation: got HTTP %d, want %d", got, http.StatusCreated)
 	}
+	sources, err := db.ListGitSources(ctx, "workspace-auth-test")
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("sources: %v %v", sources, err)
+	}
+	if err := db.RecordGitTest(ctx, "workspace-auth-test", sources[0].ID, "demo-sha", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := db.ConnectionSummary(ctx, "workspace-auth-test")
+	if err != nil || !strings.Contains(string(summary), "demo-sha") || strings.Contains(string(summary), "private-test-secret") {
+		t.Fatalf("summary: %s %v", summary, err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO workspaces(id,name) VALUES('other','Recipient')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO workspace_git_source_shares(id, git_source_id, owner_workspace_id, target_workspace_id,status) VALUES('share',$1,'workspace-auth-test','other','accepted')`, sources[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordGitTest(ctx, "other", sources[0].ID, "receiver-sha", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.ConnectionSummary(ctx, "other")
+	if err != nil || strings.Contains(string(other), "demo-sha") || !strings.Contains(string(other), "receiver-sha") {
+		t.Fatalf("shared workspace: %s %v", other, err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `UPDATE workspace_git_source_shares SET updated_at=clock_timestamp() WHERE id='share'`); err != nil {
+		t.Fatal(err)
+	}
+	other, err = db.ConnectionSummary(ctx, "other")
+	if err != nil || strings.Contains(string(other), "receiver-sha") {
+		t.Fatalf("test survived configuration change: %s %v", other, err)
+	}
+	for i := 0; i < 32; i++ {
+		if err := db.RecordGitTest(ctx, "workspace-auth-test", sources[0].ID, "", false, time.Now().Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := db.DB.QueryRowContext(ctx, `SELECT count(*) FROM git_connection_tests WHERE workspace_id='workspace-auth-test'`).Scan(&count); err != nil || count != 30 {
+		t.Fatalf("history length: %d %v", count, err)
+	}
 }
 
 func workspaceAuthorizationRequest(handler http.HandlerFunc, userID, body string) *httptest.ResponseRecorder {

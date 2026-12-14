@@ -1,5 +1,7 @@
 "use client"
 
+import { useConnections } from "@/components/connections/summary"
+
 import { useEffect, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { PlusSignIcon } from "@hugeicons/core-free-icons"
@@ -67,6 +69,7 @@ export function NamespacePanel({
   const [editing, setEditing] = useState<NamespaceBinding | null>(null)
   const [workspaceDefault, setWorkspaceDefault] = useState(false)
   const [reportNamespace, setReportNamespace] = useState<string | null>(null)
+  const { refresh } = useConnections()
   const [reports, setReports] = useState<Record<string, KubernetesPermissionTest>>({})
   const [statusLoaded, setStatusLoaded] = useState(false)
   const [statusError, setStatusError] = useState<unknown | null>(null)
@@ -120,6 +123,7 @@ export function NamespacePanel({
         `Testing permissions in ${targetNamespace}…`
       )
     } finally {
+      refresh()
       setTestingNamespace("")
     }
   }
@@ -197,6 +201,7 @@ export function NamespacePanel({
                           successMessage: `Access to ${binding.namespace} removed.`,
                           onDeleted: () => {
                             if (editing?.namespace === binding.namespace) setEditing(null)
+                            refresh()
                             onDeleted(binding.namespace)
                           },
                           toast,
@@ -254,6 +259,7 @@ export function NamespacePanel({
           editing={editing ?? undefined}
           onClose={() => { setEditing(null); onCreateOpenChange(false) }}
           onSaved={(binding, created) => {
+            refresh()
             if (created) onCreated(binding)
             else onUpdated(binding)
             void runSelfTest(binding.namespace)

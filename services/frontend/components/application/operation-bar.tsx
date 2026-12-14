@@ -28,7 +28,7 @@ import {
 import { RunProgressStages } from "@/components/application/run-progress"
 import { StatusBadge } from "@/components/ui-kit"
 import { rolloutSummary } from "@/lib/rollout-timeline"
-import { syncRunProgress } from "@/lib/run-progress"
+import { scheduleHold, syncRunProgress } from "@/lib/run-progress"
 import type { Identity, Operation, PlanRecord } from "@/lib/types"
 import { useToast } from "@/components/toast-provider"
 
@@ -269,10 +269,24 @@ export function OperationBar({
     )
   }
   if (hideStages) {
-    const waiting = operation.status === "queued" && operation.scheduleDeferred && !operation.scheduleOverrideReason
+    const hold = scheduleHold(operation)
+    if (hold && scheduleActions) {
+      return (
+        <section aria-label="Queued deployment" className="min-w-0 space-y-5">
+          <div role="status" className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status="queued" tone="warning" />
+              <span className="text-sm text-muted-foreground">Queued at {new Date(operation.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
+            </div>
+            <p className="text-sm">No resources have changed. The plan will be checked again automatically before deployment.</p>
+          </div>
+          {scheduleActions}
+        </section>
+      )
+    }
     const heading = failed
       ? failedResource ? `${resourceLabel(failedResource.identity)} could not be applied` : "Sync failed"
-      : waiting ? "Waiting for deployment schedule" : operationPhaseLabel(operation.progress?.phase, operation.status)
+      : hold?.reason ?? operationPhaseLabel(operation.progress?.phase, operation.status)
     const duration = elapsed(operation.startedAt, operation.finishedAt)
     const meta = [
       duration === "unknown" ? null : `${terminal ? "Took" : "Elapsed"} ${duration}`,

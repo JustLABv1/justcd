@@ -14,6 +14,7 @@ import { Input } from "@/components/panelui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/panelui/textarea"
 import { RowActions, type ActionItem } from "@/components/action-menu"
+import { LinkedApps, useConnections } from "@/components/connections/summary"
 import { ClusterAgentActivity } from "@/components/cluster-agent-activity"
 import { ClusterAgentConnection } from "@/components/cluster-agent-connection"
 import { ConnectionRow, FormField, CheckboxField } from "@/components/ui-kit"
@@ -91,8 +92,9 @@ export function ClusterPanel({
   onDeleted: (id: string) => void
 }) {
   const toast = useToast()
+  const { data, refresh } = useConnections()
   const [clusterQuery, setClusterQuery] = useState("")
-  const visibleClusters = clusters.filter(cluster => `${cluster.name} ${cluster.connectionMode === "agent" ? "agent" : "direct"}`.toLowerCase().includes(clusterQuery.toLowerCase()))
+  const visibleClusters = clusters.filter(cluster => `${cluster.name} ${cluster.apiServer} ${data?.clusters[cluster.id]?.bindings.map(b => b.namespace).join(" ") ?? ""} ${cluster.connectionMode === "agent" ? "agent" : "direct"}`.toLowerCase().includes(clusterQuery.toLowerCase()))
   const isOwner = workspace.role === "owner"
   const [credentialCluster, setCredentialCluster] = useState<Cluster | null>(null)
   const [editing, setEditing] = useState<Cluster | null>(null)
@@ -148,6 +150,7 @@ export function ClusterPanel({
         (result) => setLatestTests((current) => ({ ...current, [cluster.id]: { workspaceId: workspace.id, clusterId: cluster.id, namespace: result.namespace, report: result, checkedAt: result.checkedAt } })),
         `Testing ${cluster.name}…`
       )
+      refresh()
       setTestFailed((current) => ({ ...current, [cluster.id]: !ok }))
     } finally {
       setTestingClusterId("")
@@ -167,6 +170,9 @@ export function ClusterPanel({
           <ul className="space-y-3">
             {visibleClusters.map((cluster) => {
               const record = latestTests[cluster.id]
+              const info = data?.clusters[cluster.id]
+              const problems = (info?.checks ?? info?.bindings)?.filter(b => b.result && b.result !== "passed").length
+              const apps = data?.apps.filter(app => app.clusterId === cluster.id)
               const credentialId = credentialByCluster[cluster.id]
               const canEdit = isOwner && (cluster.workspaceId === workspace.id || (!cluster.workspaceId && !!user?.isAdmin))
               const canDelete = !cluster.shared && (cluster.workspaceId === workspace.id ? isOwner : !cluster.workspaceId && !!user?.isAdmin)
@@ -199,7 +205,7 @@ export function ClusterPanel({
                 <ConnectionRow
                   key={cluster.id}
                   icon={<WorkspaceIcon name="server" className="size-4" />}
-                  title={cluster.name}
+                  title={<span id={`cluster-${cluster.id}`} className="scroll-mt-32">{cluster.name}</span>}
                   subtitle={cluster.connectionMode === "agent" ? "Outbound cluster agent" : cluster.apiServer}
                   badges={
                     <>
@@ -207,7 +213,7 @@ export function ClusterPanel({
                         ? <Badge variant="info" >Shared by {cluster.ownerWorkspaceName ?? "another workspace"}</Badge>
                         : <Badge variant="outline" >{cluster.workspaceId ? "Private to this workspace" : "Instance-owned"}</Badge>}
                       {credentialId
-                        ? <Badge variant="success"  className="max-w-full text-left"><span className="min-w-0 whitespace-normal break-words">Default credential: {workspaceCredentials.find((item) => item.id === credentialId)?.name ?? "configured"}</span></Badge>
+                        ? <Badge variant="outline" className="max-w-full text-left"><span className="min-w-0 whitespace-normal break-words">Default credential: {workspaceCredentials.find((item) => item.id === credentialId)?.name ?? "configured"}</span></Badge>
                         : cluster.connectionMode === "agent"
                           ? <Badge variant="outline" >Agent local credentials</Badge>
                           : cluster.shared
@@ -217,7 +223,7 @@ export function ClusterPanel({
                               : statusLoaded && <Badge variant="warning" >No default credential</Badge>}
                       {testFailed[cluster.id]
                         ? <Badge variant="destructive" >Test could not run</Badge>
-                        : record && <Badge variant={statusVariant(record.report.status)} >Test: {statusLabel(record.report.status)}</Badge>}
+                        : record && <Badge variant={statusVariant(record.report.status)} >{record.namespace} · {statusLabel(record.report.status)}</Badge>}
                     </>
                   }
                   meta={
@@ -254,6 +260,12 @@ export function ClusterPanel({
                     />
                   }
                 >
+                  {info && <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                    <span>{info.bindings.length} {info.bindings.length === 1 ? "namespace" : "namespaces"}</span>
+                    <span>{info.checks?.length ?? info.bindings.filter(b => b.result).length} tested</span>
+                    {!!problems && <Badge variant="warning">{problems} {problems === 1 ? "needs" : "need"} review</Badge>}
+                    <LinkedApps apps={apps} />
+                  </div>}
                   {cluster.connectionMode === "agent" && <ClusterAgentActivity key={`${workspace.id}:${cluster.id}`} cluster={cluster} workspaceId={workspace.id} />}
                   <Collapsible open={activeClusterId === cluster.id} onOpenChange={(open) => onManageNamespaces(open ? cluster.id : "")} className="mt-4 border-t pt-3">
                     <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" />} aria-label={`Manage namespace access for ${cluster.name}`} className="w-full justify-between" disabled={busy}>
@@ -288,7 +300,7 @@ export function ClusterPanel({
           workspaceCredentials={workspaceCredentials}
           action={action}
           onClose={() => setCredentialCluster(null)}
-          onSaved={(credentialId) => setCredentialByCluster((current) => ({ ...current, [credentialCluster.id]: credentialId }))}
+          onSaved={(credentialId) => { refresh(); setCredentialByCluster((current) => ({ ...current, [credentialCluster.id]: credentialId })) }}
         />
       )}
       {editing && (
@@ -301,6 +313,7 @@ export function ClusterPanel({
           action={action}
           onClose={() => setEditing(null)}
           onSaved={(cluster, credentialId) => {
+            refresh()
             onUpdated(cluster)
             setCredentialByCluster((current) => ({ ...current, [cluster.id]: credentialId }))
           }}

@@ -1,11 +1,39 @@
 {
-  "version": 1,
   "skills": {
+    "bklit-ui": {
+      "commit": "a53bb0e67019881c1a45f5189eeb6f55e98aa23c",
+      "computedHash": "8095ab53f903500de02ec8d32a0a4979195237b51e93751ee7f277b6c8d84e87",
+      "skillPath": "skills/bklit-ui/SKILL.md",
+      "source": "bklit/bklit-ui",
+      "sourceType": "github"
+    },
+    "bklit-ui-design": {
+      "commit": "a53bb0e67019881c1a45f5189eeb6f55e98aa23c",
+      "computedHash": "b5f53bd16d6bfc86bd66b432c3b2fc13edfdcabaf179ee7d3c4546928d1f1d74",
+      "skillPath": "skills/bklit-ui-design/SKILL.md",
+      "source": "bklit/bklit-ui",
+      "sourceType": "github"
+    },
+    "bklit-ui-migrate": {
+      "commit": "a53bb0e67019881c1a45f5189eeb6f55e98aa23c",
+      "computedHash": "98aa7fd1fe4b39bf4ce48a2370c28661b3a88b27ad63af18b847b66b34763e60",
+      "skillPath": "skills/bklit-ui-migrate/SKILL.md",
+      "source": "bklit/bklit-ui",
+      "sourceType": "github"
+    },
+    "bklit-ui-vocabulary": {
+      "commit": "a53bb0e67019881c1a45f5189eeb6f55e98aa23c",
+      "computedHash": "0f68f419e6a974932327d955e4596b62420afc3c44498c24e259eaa93c119a34",
+      "skillPath": "skills/bklit-ui-vocabulary/SKILL.md",
+      "source": "bklit/bklit-ui",
+      "sourceType": "github"
+    },
     "panelui-web": {
-      "source": "panel-ui/PanelUI",
-      "sourceType": "github",
+      "computedHash": "d05f49558a40282bba166ab8ae7c6e0f163d1191734ef4b670ff23d5c3529d8b",
       "skillPath": "skills/panelui-web/SKILL.md",
-      "computedHash": "bca1c02f08d9e1049a7097debb83a78b9cfae6527ae44676048f45502705edc9"
+      "source": "panel-ui/PanelUI",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

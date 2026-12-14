@@ -14,6 +14,10 @@ import { Table } from "@/components/panelui/table"
 import { Workbench, useWorkbench } from "@/components/panelui/workbench"
 import { Disclosure } from "@/components/ui/collapsible"
 import { StatusBadge } from "@/components/ui-kit"
+import { clusterHealth } from "@/lib/connection-health"
+import type { ClusterStatus } from "@/hooks/use-cluster-statuses"
+import { resourceSummary } from "@/lib/resource-summary"
+import { scheduleHold } from "@/lib/run-progress"
 import { ago } from "@/lib/relative-time"
 import { runtimeSignal } from "@/lib/topology-map"
 import { ContainerList } from "./container-list"
@@ -80,8 +84,8 @@ function healthTone(node: TopologyNode) {
   if (node.readiness === "Unknown") return "font-medium text-warning-foreground dark:text-warning"
   return "text-muted-foreground"
 }
-/** Health assessments may omit the cluster; within one application the object identity is enough. */
-const objectKey = (identity: Identity) => [identity.apiVersion, identity.kind, identity.namespace, identity.name].join("\u0000")
+
+
 
 function fallback(plan: PlanRecord | null, inventory: ManagedResource[]): ResourceTopology {
   const nodes = new Map<string, TopologyNode>()
@@ -91,10 +95,10 @@ function fallback(plan: PlanRecord | null, inventory: ManagedResource[]): Resour
   return { nodes: [...nodes.values()], edges: [], warnings: ["Topology unavailable. Showing inventory without inferred relationships."] }
 }
 
-/** On a narrow workbench there is no room for a side rail, so the tools float over the top of the canvas. */
+/** On a narrow workbench there is no room for a side rail, so reserve a row above the canvas. */
 function MapBar({ children }: { children: ReactNode }) {
   const { compact } = useWorkbench()
-  return compact ? <Workbench.Bar>{children}</Workbench.Bar> : null
+  return compact ? <Workbench.Header className="flex min-w-0 justify-center">{children}</Workbench.Header> : null
 }
 
 const MIN_DETAILS = 320
@@ -157,7 +161,11 @@ function OpenInspector({ open }: { open: boolean }) {
   return null
 }
 
-export function ResourceMap({ application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts, canSyncResources = false, onSyncResource, syncingResource }: {
+export function ResourceMap({ inspection, cluster, queuedPlan, reconnecting = false, application, plan, inventory, operations, topology, onViewDiff, onRefresh, refreshing, canManageResources = false, resourceActionsDisabled = false, onResourceActionComplete, stalePlan = null, conflicts = [], onReviewConflicts, canSyncResources = false, onSyncResource, syncingResource }: {
+  inspection?: { id: string } | null
+  cluster?: ClusterStatus
+  queuedPlan?: PlanRecord
+  reconnecting?: boolean
   stalePlan?: PlanRecord | null; conflicts?: Identity[]; onReviewConflicts?: () => void
   /** Sync or retry one resource from the current Git revision (deployer or owner). */
   canSyncResources?: boolean; onSyncResource?: (identity: Identity) => void; syncingResource?: string
@@ -167,7 +175,12 @@ export function ResourceMap({ application, plan, inventory, operations, topology
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState("")
-  const [mode, setMode] = useState("all")
+  const [mode, setMode] = useState<keyof ReturnType<typeof resourceSummary>["groups"]>("all")
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 10000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [view, setView] = useState<"tree" | "list">("tree")
   const [focus, setFocus] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -176,10 +189,26 @@ export function ResourceMap({ application, plan, inventory, operations, topology
   const [resizing, setResizing] = useState(false)
   const [showAttention, setShowAttention] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const [lastInspection, setLastInspection] = useState<typeof inspection>(null)
+  if (inspection && lastInspection !== inspection) {
+    setLastInspection(inspection)
+    setSelectedId(inspection.id)
+    setQuery("")
+    setMode("all")
+    setFocus(false)
+  }
+  useEffect(() => {
+    if (inspection) root.current?.scrollIntoView({ block: "nearest" })
+  }, [inspection])
   const graph = useMemo(() => topology ?? fallback(plan, inventory), [topology, plan, inventory])
   const healthFor = (node: TopologyNode) => health(node)
   const toneFor = (node: TopologyNode) => healthTone(node)
-  const operation = operations.find((item) => item.planId === plan?.id)
+  const operation = operations.find(item => item.type !== "resource_action" && ["queued", "running"].includes(item.status))
+    ?? (plan ? operations.find(item => item.planId === plan.id) : undefined)
+  const hold = scheduleHold(operation)
+  const queued = hold && queuedPlan?.id === operation?.planId ? queuedPlan : undefined
+  const currentPlan = queued ?? (plan && Date.parse(plan.expiresAt) > now ? plan : null)
+  const connection = cluster && clusterHealth(cluster.cluster, cluster.agent, [application], now)
   const running = operation && ["running", "queued"].includes(operation.status)
   // The latest sync or rollback run, whatever plan it applied: its per-resource results drive failure and retry.
   const lastRun = operations.find((item) => item.type !== "resource_action")
@@ -189,26 +218,31 @@ export function ResourceMap({ application, plan, inventory, operations, topology
     const result = resultFor(node)
     if (lastRun?.status === "failed" && result?.status === "failed") return "failed"
     if (lastRun && ["running", "queued"].includes(lastRun.status) && (result?.status === "running" || result?.status === "retrying")) return "syncing"
-    return syncState(node, plan, operation)
+    return syncState(node, currentPlan, operation)
   }
-  const planned = useMemo(() => new Set(((plan ?? stalePlan)?.plan.changes ?? []).map((change) => identityKey(change.identity))), [plan, stalePlan])
   const conflictKeys = useMemo(() => new Set(conflicts.map(identityKey)), [conflicts])
   const isConflict = (node: TopologyNode) => conflictKeys.has(identityKey(node.identity))
-  const isChanged = (node: TopologyNode) => ["create", "update", "delete", "failed", "syncing"].includes(stateFor(node)) || planned.has(identityKey(node.identity))
   const warnings = [notice, ...graph.warnings].filter((item): item is string => Boolean(item) && !item.startsWith("No managed workloads"))
-  const nothingObserved = !graph.nodes.some(observed)
-  const notices = [...warnings, ...(nothingObserved && graph.nodes.length > 0 ? ["Not observed in the cluster yet. Showing desired state from Git; deploy or adopt existing resources to see live health."] : [])]
-  // Same source as the application's health and "Needs attention": resources with a problem of their own
-  // (the health assessment, a failed sync result, an ownership conflict), not every node that is red
-  // because something it routes to is down.
-  const assessed = useMemo(() => new Set((application.healthCondition?.resources ?? []).filter((item) => item.status !== "Healthy").map((item) => objectKey(item.identity))), [application.healthCondition])
-  const attention = graph.nodes.filter((node) => isConflict(node) || stateFor(node) === "failed" || assessed.has(objectKey(node.identity)))
+  const nothingObserved = !graph.nodes.some(node => node.source === "kubernetes")
+  const notices = [...warnings, ...(nothingObserved && graph.nodes.length > 0 ? ["No live cluster observations. Showing available plan and inventory data."] : [])]
+  const { groups, model, podTotal, missing, restarts, latest } = resourceSummary(
+    graph, inventory, currentPlan, application, now, isConflict, node => stateFor(node) === "failed"
+  )
+  const attention = graph.nodes.filter(node => groups.attention.has(node.id))
+  const filter = (next: keyof typeof groups) => {
+    setMode(next)
+    setFocus(false)
+    setQuery("")
+    setSelectedId(null)
+    setShowAttention(false)
+  }
   const selected = graph.nodes.find((node) => node.id === selectedId)
   const selectedManagedResource = selected && inventory.find((resource) => identityKey(resource.identity) === identityKey(selected.identity))
   const related = useMemo(() => selectedId ? relatedNodes(graph, selectedId) : new Set<string>(), [graph, selectedId])
-  const listed = graph.nodes.filter((node) => (!query.trim() || `${node.identity.kind} ${node.identity.namespace} ${node.identity.name}`.toLowerCase().includes(query.trim().toLowerCase())) &&
-    (mode === "all" || (mode === "observed" ? observed(node) : mode === "conflicts" ? isConflict(node) : isChanged(node))))
-  const matches = new Set(graph.nodes.filter((node) => `${node.identity.kind} ${node.identity.namespace} ${node.identity.name}`.toLowerCase().includes(query.trim().toLowerCase())).map((node) => node.id))
+  const needle = query.trim().toLowerCase()
+  const listed = graph.nodes.filter(node => groups[mode].has(node.id) &&
+    (!needle || `${node.identity.kind} ${node.identity.namespace} ${node.identity.name}`.toLowerCase().includes(needle)))
+  const visible = new Set(listed.map(node => node.id))
   async function toggleFullscreen() {
     try { if (document.fullscreenElement === root.current) await document.exitFullscreen(); else await root.current?.requestFullscreen() }
     catch { setNotice("Fullscreen is unavailable in this browser.") }
@@ -219,14 +253,31 @@ export function ResourceMap({ application, plan, inventory, operations, topology
     return () => document.removeEventListener("fullscreenchange", update)
   }, [])
   const connections = selected ? graph.edges.filter((edge) => edge.from === selected.id || edge.to === selected.id) : []
-  const changedCount = graph.nodes.filter(isChanged).length
-  const observedCount = graph.nodes.filter(observed).length
-  const conflictCount = graph.nodes.filter(isConflict).length
-  const filters = [["all", "All", 0], ["changes", "Changes", changedCount], ["observed", "Observed", observedCount], ["conflicts", "Conflicts", conflictCount]] as const
+  const filterLabels = {
+    all: "All resources", desired: "Desired", managed: "Managed", observed: "Observed", untracked: "Untracked",
+    missing: "Missing resources or pods", stale: "Stale observations", attention: "Needs attention",
+    changes: "Planned changes", create: "Create", update: "Update", delete: "Delete", conflicts: "Conflicts",
+    pods: "Pods and gaps", ready: "Ready pods", starting: "Starting pods", failing: "Failing pods", restarted: "Restarted pods",
+  }
+  const filters = Object.keys(filterLabels) as (keyof typeof groups)[]
+  const metrics = [
+    { mode: groups.missing.size ? "missing" : groups.managed.size ? "managed" : groups.desired.size ? "desired" : "untracked", title: "Resources",
+      value: `${groups.managed.size} managed`,
+      detail: [(currentPlan?.resources || groups.desired.size > 0) && `${groups.desired.size} desired`, `${groups.untracked.size} untracked`, groups.missing.size > 0 && `${groups.missing.size} with gaps`].filter(Boolean).join(" · ") },
+    { mode: groups.attention.size ? "attention" : "pods", title: "Runtime",
+      value: podTotal ? `${groups.ready.size}/${podTotal} pods ready` : "No active pods observed",
+      detail: [groups.attention.size && `${groups.attention.size} need attention`, missing && `${missing} missing`, groups.starting.size && `${groups.starting.size} starting`, groups.failing.size && `${groups.failing.size} failing`, restarts && `${restarts} restarts`].filter(Boolean).join(" · ") || (podTotal ? "No reported issues" : "Readiness unavailable") },
+    { mode: groups.conflicts.size ? "conflicts" : "changes", title: queued ? "Queued plan" : "Git comparison",
+      value: currentPlan ? `${groups.changes.size} planned ${groups.changes.size === 1 ? "change" : "changes"}` : "No current comparison",
+      detail: [currentPlan && (["create", "update", "delete"] as const).filter(kind => groups[kind].size).map(kind => `${groups[kind].size} ${kind}`).join(" · "), groups.conflicts.size && `${groups.conflicts.size} conflicts`].filter(Boolean).join(" · ") || (currentPlan ? "No pending changes" : "Check for changes") },
+    { mode: groups.stale.size ? "stale" : "observed", title: connection?.label ?? "Cluster observation",
+      value: reconnecting ? "Reconnecting" : latest ? `Observed ${ago(new Date(latest).toISOString(), now)}` : "Not observed yet",
+      detail: `${groups.observed.size} observed${groups.stale.size ? ` · ${groups.stale.size} stale` : ""}` },
+  ] as const
 
   const selectedResult = selected ? resultFor(selected) : undefined
   // Only resources JustCD manages from Git can be synced on their own: a change in the plan, or a failed result to retry.
-  const selectedSyncable = Boolean(selected && canSyncResources && onSyncResource && !application.decommissioning && (stateFor(selected) === "failed" || planned.has(identityKey(selected.identity))))
+  const selectedSyncable = Boolean(selected && !running && canSyncResources && onSyncResource && !application.decommissioning && (stateFor(selected) === "failed" || groups.changes.has(selected.id)))
   const details = selected ? (() => {
     const signal = runtimeSignal(selected)
     const pod = selected.identity.kind === "Pod" && observed(selected)
@@ -235,11 +286,14 @@ export function ResourceMap({ application, plan, inventory, operations, topology
     const summary = selected.healthSummary
     const routing = selected.routingHealth
     const urls = ["Ingress", "Route"].includes(selected.identity.kind) ? resourceURLs(selected) : []
-    const inDiff = (plan ?? stalePlan)?.plan.changes.some((change) => identityKey(change.identity) === identityKey(selected.identity))
+    const inDiff = (currentPlan ?? plan ?? stalePlan)?.plan.changes.some((change) => identityKey(change.identity) === identityKey(selected.identity))
     const failedResult = selectedResult?.status === "failed" ? selectedResult : undefined
     // The problem in one place: passed on from what it routes to (with a link there), or its own.
     const problem = signal === "degraded" || signal === "progressing"
     const facts: [string, ReactNode][] = [
+      ["JustCD", [groups.desired.has(selected.id) && "Desired", groups.managed.has(selected.id) && "Managed", groups.untracked.has(selected.id) && "Untracked"].filter(Boolean).join(" · ") || "Unknown"],
+      ["Cluster", groups.observed.has(selected.id) ? (groups.stale.has(selected.id) ? "Stale observation" : "Observed") : "Not observed"],
+
       ...urls.map((url, index): [string, ReactNode] => [index === 0 ? (urls.length > 1 ? "URLs" : "URL") : "", <Button key={url} variant="link" size="sm" nativeButton={false} render={<a href={url} target="_blank" rel="noopener noreferrer" />} className="h-auto max-w-full justify-start gap-1 p-0 text-left whitespace-normal break-all">{url.replace(/^https?:\/\//, "").replace(/\/$/, "")}<HugeiconsIcon icon={ArrowUpRight01Icon} className="size-3.5 shrink-0" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></Button>]),
       ...(routing?.backends ?? []).map((backend, index): [string, ReactNode] => [index === 0 ? "Routes to" : "", <span key={`${backend.serviceName}-${index}`}>Service {backend.serviceName}{backend.port ? ` · port ${backend.port}` : ""}<span className="block text-muted-foreground">{backend.readyPods}/{backend.totalPods} pods ready</span></span>]),
       ...(routing && !routing.backends?.length ? [["Endpoints", `${routing.readyPods}/${routing.totalPods} pods ready`] as [string, ReactNode]] : []),
@@ -321,8 +375,8 @@ export function ResourceMap({ application, plan, inventory, operations, topology
 
   const attentionPanel = showAttention ? (
     <aside aria-label="Needs attention" className="space-y-4 p-4">
-      <div className="flex items-start justify-between gap-2"><div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-destructive/10 text-destructive"><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.6} className="size-5" aria-hidden="true" /></span><div><p className="text-sm font-medium uppercase tracking-widest text-muted-foreground">Needs attention</p><h3 className="mt-1 text-base font-semibold">{attention.length} {attention.length === 1 ? "resource" : "resources"}</h3></div></div><ResourceDetailsClose onClose={() => setShowAttention(false)} /></div>
-      <ul className="space-y-2">{attention.map((node) => <li key={node.id}><Button type="button" variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal rounded-lg py-2.5 text-left text-xs" onClick={() => { setSelectedId(node.id); setShowAttention(false); setMode("all"); setQuery("") }}><i aria-hidden="true" className={`size-2 shrink-0 rounded-full ${runtimeDot(node)}`} /><span className="min-w-0"><span className="block break-all font-medium">{node.identity.kind}/{node.identity.name}</span><span className={`mt-0.5 block ${isConflict(node) ? "text-warning" : toneFor(node)}`}>{isConflict(node) ? "Owned by another application" : stateFor(node) === "failed" ? "Failed" : healthFor(node)}</span></span></Button></li>)}</ul>
+      <div className="flex items-start justify-between gap-2"><div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-destructive/10 text-destructive"><HugeiconsIcon icon={Alert02Icon} strokeWidth={1.6} className="size-5" aria-hidden="true" /></span><div><p className="text-sm font-medium text-muted-foreground">Needs attention</p><h3 className="mt-1 text-base font-semibold">{attention.length} {attention.length === 1 ? "resource" : "resources"}</h3></div></div><ResourceDetailsClose onClose={() => setShowAttention(false)} /></div>
+      <ul className="space-y-2">{attention.map((node) => <li key={node.id}><Button type="button" variant="ghost" className="h-auto w-full justify-start gap-3 whitespace-normal py-2.5 text-left text-xs" onClick={() => { setSelectedId(node.id); setShowAttention(false); setMode("all"); setQuery("") }}><i aria-hidden="true" className={`size-2 shrink-0 rounded-full ${runtimeDot(node)}`} /><span className="min-w-0"><span className="block break-all font-medium">{node.identity.kind}/{node.identity.name}</span><span className={`mt-0.5 block ${isConflict(node) ? "text-warning" : toneFor(node)}`}>{isConflict(node) ? "Owned by another application" : stateFor(node) === "failed" ? "Failed" : healthFor(node)}</span></span></Button></li>)}</ul>
       {conflictKeys.size > 0 && onReviewConflicts && <Button type="button" variant="outline" onClick={onReviewConflicts}>Review conflicts</Button>}
     </aside>
   ) : null
@@ -339,8 +393,10 @@ export function ResourceMap({ application, plan, inventory, operations, topology
       <Menu>
         <Menu.Trigger render={<Button type="button" variant={mode !== "all" ? "secondary" : "ghost"} size="icon-sm" aria-label="Filter resources" title="Filter resources" />}><HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.8} aria-hidden="true" /></Menu.Trigger>
         <Menu.Content side={vertical ? "left" : "bottom"} align="start">
-          <Menu.RadioGroup value={mode} onValueChange={(next) => setMode(String(next))}>
-            {filters.filter(([value, , count]) => value === "all" || count > 0 || value === mode).map(([value, label, count]) => <Menu.RadioItem key={value} value={value}>{label}{count > 0 && <Menu.Badge>{count}</Menu.Badge>}</Menu.RadioItem>)}
+          <Menu.RadioGroup value={mode} onValueChange={next => filter(next as keyof typeof groups)}>
+            {filters.filter(key => key === "all" || groups[key].size > 0 || key === mode).map(key => (
+              <Menu.RadioItem key={key} value={key}>{filterLabels[key]}<Menu.Badge>{groups[key].size}</Menu.Badge></Menu.RadioItem>
+            ))}
           </Menu.RadioGroup>
         </Menu.Content>
       </Menu>
@@ -352,25 +408,48 @@ export function ResourceMap({ application, plan, inventory, operations, topology
       <Toolbar.Separator />
       <Popover>
         <PopoverTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Legend" title="Legend" />}><HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.8} aria-hidden="true" /></PopoverTrigger>
-        <PopoverContent side={vertical ? "left" : "bottom"} align="end" className="w-80 gap-3" aria-label="Topology status legend">
+        <PopoverContent side={vertical ? "left" : "bottom"} align="end" className="w-80 max-w-[calc(100vw-2rem)] gap-3" aria-label="Topology status legend">
           <div className="space-y-1.5"><p className="text-xs font-medium text-foreground">Sync state</p><div className="flex flex-wrap gap-1.5">
             <Badge variant="success" size="sm" dot>Deployed</Badge><Badge variant="warning" size="sm" dot>Out of sync</Badge><Badge variant="info" size="sm" dot>Will be created / applying</Badge><Badge variant="destructive" size="sm" dot>Will be destroyed / failed</Badge>
           </div></div>
-          <div className="space-y-1.5"><p className="text-xs font-medium text-foreground">Runtime</p><div className="flex flex-wrap gap-1.5"><Badge variant="success" size="sm" dot>Ready</Badge></div><p className="text-xs text-muted-foreground">Runtime readiness is separate from sync. Configuration objects do not require workload health checks.</p></div>
+          <div className="space-y-1.5"><p className="text-xs font-medium text-foreground">Runtime</p><div className="flex flex-wrap gap-1.5"><Badge variant="success" size="sm" dot>Ready</Badge><Badge variant="warning" size="sm" dot>Progressing</Badge><Badge variant="destructive" size="sm" dot>Degraded</Badge><Badge variant="secondary" size="sm">Not observed</Badge></div><p className="text-xs text-muted-foreground">Runtime readiness is separate from sync. Configuration objects do not require workload health checks.</p></div>
         </PopoverContent>
       </Popover>
     </Toolbar>
   }
 
   return <section aria-label="Application resource topology" className="mb-6 min-w-0">
-    <div ref={root} className={`min-w-0 ${fullscreen ? "h-screen bg-background p-3" : ""}`}>
-    <Workbench className={fullscreen ? "h-full" : "h-[min(78svh,860px)]"} focusShortcut={false} inspectorWidth={(selected || showAttention ? detailsWidth + 20 : 0) + 56} style={resizing ? { transition: "none" } : undefined}>
+    <div ref={root} className={`min-w-0 ${fullscreen ? "flex h-screen flex-col overflow-auto bg-background p-3" : ""}`}>
+    <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {metrics.map(metric => <Button key={metric.title} type="button" variant={mode === metric.mode ? "secondary" : "outline"}
+        aria-pressed={mode === metric.mode} disabled={!groups[metric.mode].size && mode !== metric.mode} title={filterLabels[metric.mode]}
+        onClick={() => {
+          if (mode !== metric.mode) setView("list")
+          filter(mode === metric.mode ? "all" : metric.mode)
+        }}
+        className="h-auto min-w-0 flex-col items-start justify-start gap-1 whitespace-normal bg-card aria-pressed:ring-2 aria-pressed:ring-primary/40 p-3 text-left disabled:opacity-100">
+        <span className="text-xs font-medium text-muted-foreground">{metric.title}</span>
+        <span className="text-sm font-semibold">{metric.value}</span>
+        <span className={`text-xs font-normal ${metric.mode === "attention" ? "text-destructive" : metric.mode === "stale" || metric.mode === "conflicts" ? "text-warning-foreground dark:text-warning" : "text-muted-foreground"}`}>{metric.detail}</span>
+      </Button>)}
+    </div>
+    <Workbench className={fullscreen ? "min-h-[520px] flex-1" : "h-[max(640px,min(78svh,860px))]"} focusShortcut={false} inspectorWidth={(selected || showAttention ? detailsWidth + 20 : 0) + 56} style={resizing ? { transition: "none" } : undefined}>
       <MapBar>{tools("horizontal")}</MapBar>
       <Workbench.Canvas className="!bg-none !items-stretch !justify-stretch !px-0 !pb-0 !pt-4">
         <div className="flex h-full min-h-0 w-full flex-col gap-3 px-4 pb-4">
-          <div className="flex min-w-0 flex-col gap-3 empty:hidden">
-    {query && <p role="status" className="text-sm text-muted-foreground">{matches.size} matching resources</p>}
-    {(running || operation?.status === "failed") && <Alert tone={operation?.status === "failed" ? "destructive" : "info"} role="status" variant="plain"><Alert.Icon /><Alert.Title>{operation?.type === "rollback" ? "Rollback" : "Sync"} {operation?.status === "failed" ? "stopped" : operation?.status === "queued" ? "queued" : "running"} · {operation?.progress?.completed?.length ?? 0}/{operation?.progress?.total ?? 0} resource steps completed{operation?.progress?.current ? ` · ${operation.progress.current.kind}/${operation.progress.current.name}` : ""}</Alert.Title><Alert.Description>Applied does not mean Healthy. {operation?.status === "failed" ? operation.message : ""}</Alert.Description></Alert>}
+          <div className="flex max-h-[38%] min-w-0 shrink-0 flex-col gap-3 overflow-y-auto empty:hidden">
+    {query && <p role="status" className="text-sm text-muted-foreground">{listed.length} matching resources</p>}
+    {mode !== "all" && <div className="flex items-center justify-between gap-2 text-xs">
+      <span>{filterLabels[mode]} · {listed.length} matches</span>
+      <Button size="sm" variant="ghost" onClick={() => filter("all")}>Clear filter</Button>
+    </div>}
+    {(running || operation?.status === "failed") && <Alert tone={hold ? "warning" : operation?.status === "failed" ? "destructive" : "info"} role="status" variant="plain">
+      <Alert.Icon />
+      <Alert.Title>{operation?.type === "rollback" ? "Rollback" : "Sync"} {operation?.status === "failed" ? "stopped" : operation?.status}
+        {hold ? ` · ${hold.reason}` : operation?.progress?.total ? ` · ${operation.progress.completed?.length ?? 0}/${operation.progress.total} steps completed` : ""}
+      </Alert.Title>
+      <Alert.Description>{hold?.timing ?? (operation?.status === "failed" ? operation.message : operation?.progress?.current ? `${operation.progress.current.kind}/${operation.progress.current.name}` : operation?.message)}</Alert.Description>
+    </Alert>}
     {notices.length === 1 && <Alert tone={warnings.length > 0 ? "warning" : "info"} role="status" variant="plain"><Alert.Icon /><Alert.Title>{notices[0]}</Alert.Title></Alert>}
     {notices.length > 1 && <Alert tone={warnings.length > 0 ? "warning" : "info"} role="status" variant="plain"><Alert.Icon /><Alert.Title>Some of this map is not live yet</Alert.Title><Alert.Details label={`${notices.length} notes`} defaultOpen>{notices.map((notice) => <Alert.Item key={notice}>{notice}</Alert.Item>)}</Alert.Details></Alert>}
           </div>
@@ -380,7 +459,7 @@ export function ResourceMap({ application, plan, inventory, operations, topology
               <Table.Body>{listed.map((node) => {
                 const result = resultFor(node)
                 return <Table.Row key={node.id} aria-selected={node.id === selectedId} onClick={() => setSelectedId(node.id)} className="cursor-pointer">
-                  <Table.Cell className="min-w-56 whitespace-normal">
+                  <Table.Cell className="min-w-52 whitespace-normal">
                     <button type="button" className="flex min-w-0 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => { event.stopPropagation(); setSelectedId(node.id) }}>
                       <HugeiconsIcon icon={iconFor(node.identity.kind)} strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <span className="min-w-0"><span className="block text-xs text-muted-foreground">{node.identity.kind}</span><span className="block break-all text-sm font-medium">{node.identity.name}</span></span>
@@ -388,13 +467,13 @@ export function ResourceMap({ application, plan, inventory, operations, topology
                   </Table.Cell>
                   <Table.Cell className="text-xs text-muted-foreground">{node.identity.namespace || "Cluster"}</Table.Cell>
                   <Table.Cell>{isConflict(node) ? <StatusBadge status="Conflict" tone="warning" /> : <StatusBadge status={labels[stateFor(node)]} />}</Table.Cell>
-                  <Table.Cell className="max-w-64 whitespace-normal"><span className="flex items-start gap-2"><i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${runtimeDot(node)}`} /><span className={`text-xs break-words ${toneFor(node)}`}>{healthFor(node)}</span></span></Table.Cell>
+                  <Table.Cell className="max-w-64 whitespace-normal [overflow-wrap:anywhere]">{groups.stale.has(node.id) && <Badge variant="warning" size="sm">Stale</Badge>}<span className="flex items-start gap-2"><i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${runtimeDot(node)}`} /><span className={`text-xs break-words ${toneFor(node)}`}>{healthFor(node)}</span></span></Table.Cell>
                   <Table.Cell className="text-xs text-muted-foreground">{result ? <span className={result.status === "failed" ? "text-destructive" : undefined}>{result.status}{result.attemptCount > 1 ? ` · ${result.attemptCount} attempts` : ""}</span> : "–"}</Table.Cell>
                 </Table.Row>
               })}</Table.Body>
             </Table>
             {listed.length === 0 && <p className="p-4 text-sm text-muted-foreground">No resources match the current search or filter.</p>}
-          </div> : <TopologyFlow graph={graph} selectedId={selectedId} onSelect={setSelectedId} query={query} mode={mode} focus={focus} related={related} stateFor={stateFor} syncLabels={labels} healthFor={healthFor} toneFor={toneFor} iconFor={iconFor} isChanged={isChanged} isConflict={isConflict} />}
+          </div> : <TopologyFlow graph={graph} selectedId={selectedId} onSelect={setSelectedId} model={model} visible={visible} focus={focus} related={related} stateFor={stateFor} syncLabels={labels} healthFor={healthFor} toneFor={toneFor} iconFor={iconFor} isConflict={isConflict} />}
         </div>
       </Workbench.Canvas>
       <Workbench.Inspector title="Resource details" className="!justify-end">

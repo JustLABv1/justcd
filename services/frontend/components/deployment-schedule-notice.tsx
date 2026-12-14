@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Card } from "@/components/panelui/card"
+import { Alert02Icon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { api } from "@/lib/api"
 import type { DeploymentSchedule } from "@/lib/types"
 import { Alert } from "@/components/panelui/alert"
@@ -19,34 +20,43 @@ export function ScheduleWarning({
   children?: React.ReactNode
 }) {
   const frozen = reasons.some((reason) => reason.includes("deployment freeze"))
+  const next = nextAllowedAt && new Date(nextAllowedAt)
   return (
-    <Alert tone="warning">
-      <Alert.Icon />
-      <Alert.Title>
-        {frozen
-          ? "Deployment freeze active"
-          : "Waiting for deployment schedule"}
-      </Alert.Title>
-      <Alert.Description>
-        {frozen
-          ? "New deployments are blocked by an active freeze. Existing workloads continue running."
-          : "New deployments are waiting for an allowed maintenance window."}
-      </Alert.Description>
-      <Alert.Description className="mt-1 text-xs">
-        {reasons.map((reason, index) => (
-          <span key={`${index}-${reason}`} className="font-medium text-foreground">
-            {index > 0 && " · "}
-            {reason}
-          </span>
-        ))}
-        <span className="block">
-          {nextAllowedAt
-            ? `Next allowed start: ${new Date(nextAllowedAt).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
-            : "No allowed start in the next weekly cycle. Review the deployment schedule."}
-        </span>
-      </Alert.Description>
-      {children && <Alert.Actions>{children}</Alert.Actions>}
-    </Alert>
+    <Card size="sm" className="w-full min-w-0">
+      <Card.Header>
+        <Card.Title as="h3" className="flex items-center gap-2">
+          <HugeiconsIcon icon={Clock01Icon} className="size-5 shrink-0 text-warning" aria-hidden="true" />
+          {frozen ? "Deployment freeze active" : "Outside maintenance window"}
+        </Card.Title>
+        <Card.Description>
+          {next ? "Deployment can start once all restrictions clear." : "Review the deployment schedule to find an allowed start."}
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="space-y-4">
+        <dl className="divide-y text-sm">
+          {reasons.map((reason, index) => {
+            const match = /^(Workspace|Application): ([\s\S]*)$/.exec(reason)
+            const rule = match?.[2] ?? reason
+            return <div key={index} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5">
+              <dt className="text-muted-foreground">{match?.[1] ?? "Restriction"}</dt>
+              <dd className="min-w-0 break-words [overflow-wrap:anywhere]">
+                {rule === "outside maintenance windows" ? "Maintenance window closed" : rule.replace(/^deployment freeze — /, "Freeze · ")}
+              </dd>
+            </div>
+          })}
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 pt-3">
+            <dt className="text-muted-foreground">Earliest start</dt>
+            <dd className="font-medium tabular-nums">
+              {next ? <time dateTime={nextAllowedAt}>{next.toLocaleString(undefined, {
+                weekday: "short", month: "short", day: "numeric", year: "numeric",
+                hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+              })}</time> : "No available window"}
+            </dd>
+          </div>
+        </dl>
+        {children && <div className="flex flex-wrap gap-2 border-t pt-4 empty:hidden">{children}</div>}
+      </Card.Content>
+    </Card>
   )
 }
 

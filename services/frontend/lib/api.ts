@@ -301,9 +301,49 @@ function uploadResponse(
   })
 }
 
+/** GETs already on their way, keyed by path; see `api`. */
+const inflight = new Map<string, { promise: Promise<unknown>; consumers: number }>()
+
+/** Rejects as soon as `signal` aborts, without cancelling the shared request. */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"))
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"))
+    signal.addEventListener("abort", abort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+  })
+}
+
+/**
+ * Pages mount several hooks that ask for the same thing (the session, the
+ * workspace list) at the same moment. Plain GETs for the same path share one
+ * request while it is in flight; every caller after the first gets its own
+ * copy, so no caller can change another's data.
+ */
 export async function api<T>(
   path: string,
   init: RequestInit = {},
+  onUploadProgress?: (percent: number) => void
+): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase()
+  if (method !== "GET" || init.body || init.headers || onUploadProgress) return send<T>(path, init, onUploadProgress)
+  let entry = inflight.get(path)
+  if (!entry) {
+    const promise: Promise<unknown> = send<T>(path, { method: "GET" }).finally(() => {
+      if (inflight.get(path)?.promise === promise) inflight.delete(path)
+    })
+    entry = { promise, consumers: 0 }
+    inflight.set(path, entry)
+  }
+  const first = entry.consumers++ === 0
+  const result = entry.promise.then((value) => (first || value === null || typeof value !== "object" ? value : structuredClone(value)) as T)
+  return abortable(result, init.signal)
+}
+
+async function send<T>(
+  path: string,
+  init: RequestInit,
   onUploadProgress?: (percent: number) => void
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase()

@@ -130,3 +130,31 @@ test("plan details accept older responses and ignore malformed causes", () => {
   assert.equal(planFailureDetail(new Error('failed')), null)
   assert.deepEqual(planFailureDetail(error({ details: { issue: { summary: 'failed', causes: [null, { message: {} }, { field: {}, message: 'invalid field' }] } } })).causes, [{ field: '', reason: '', message: 'invalid field' }])
 })
+
+test("concurrent GETs for one path share a request and get separate copies", async () => {
+  let calls = 0
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async () => {
+    calls++
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return new Response(JSON.stringify({ items: [1] }), { status: 200, headers: { "content-type": "application/json" } })
+  }
+  try {
+    const [a, b] = await Promise.all([api("/api/v1/shared"), api("/api/v1/shared")])
+    assert.equal(calls, 1)
+    assert.deepEqual(a, b)
+    assert.notEqual(a, b)
+    const controller = new AbortController()
+    const aborted = api("/api/v1/shared", { signal: controller.signal })
+    const kept = api("/api/v1/shared")
+    controller.abort()
+    await assert.rejects(aborted, (error) => error.name === "AbortError")
+    assert.deepEqual(await kept, { items: [1] })
+    assert.equal(calls, 2)
+    await api("/api/v1/other", { method: "POST", body: "{}" }).catch(() => {})
+    await api("/api/v1/other", { method: "POST", body: "{}" }).catch(() => {})
+    assert.equal(calls, 4)
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})

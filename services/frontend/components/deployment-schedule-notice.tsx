@@ -9,6 +9,7 @@ import type { DeploymentSchedule } from "@/lib/types"
 import { Alert } from "@/components/panelui/alert"
 import { Button } from "@/components/panelui/button"
 import { Badge } from "@/components/panelui/badge"
+import Link from "next/link"
 
 export function ScheduleWarning({
   reasons,
@@ -65,12 +66,16 @@ export function DeploymentScheduleNotice({
   scope,
   id,
   onViewSchedule,
+  scheduleHref,
   layout = "notice",
 }: {
   scope: "workspaces" | "applications"
   id: string
   onViewSchedule?: () => void
-  layout?: "notice" | "chip"
+  /** Where "View schedule" leads in the `alert` layout. */
+  scheduleHref?: string
+  /** `notice` is the detailed card, `chip` a header badge, `alert` one compact line for overviews. */
+  layout?: "notice" | "chip" | "alert"
 }) {
   const [data, setData] = useState<DeploymentSchedule | null>(null)
   const [unavailable, setUnavailable] = useState(false)
@@ -133,6 +138,30 @@ export function DeploymentScheduleNotice({
       </Badge>
     )
   }
+  if (layout === "alert") {
+    if (unavailable || !data || data.decision.allowed) return null
+    const { reasons, nextAllowedAt } = data.decision
+    const frozen = reasons.some((reason) => reason.includes("deployment freeze"))
+    const kind = frozen ? "Deployment freeze" : "Deployments on hold"
+    return (
+      <Alert tone="warning" className="mb-4">
+        <Alert.Icon><HugeiconsIcon icon={Clock01Icon} strokeWidth={1.8} aria-hidden="true" /></Alert.Icon>
+        <Alert.Title>
+          {nextAllowedAt
+            ? <>{kind} until <time dateTime={nextAllowedAt}>{scheduleMoment(nextAllowedAt)}</time></>
+            : `${kind} — no upcoming window`}
+        </Alert.Title>
+        <Alert.Description>
+          {reasons.map(describeRestriction).join(" · ")}. Queued syncs start automatically once it lifts.
+        </Alert.Description>
+        {scheduleHref && (
+          <Alert.Actions>
+            <Button render={<Link href={scheduleHref} />} nativeButton={false} size="sm" variant="outline">View schedule</Button>
+          </Alert.Actions>
+        )}
+      </Alert>
+    )
+  }
   if (unavailable)
     return (
       <Alert tone="neutral" className="mb-5">
@@ -167,4 +196,24 @@ function shortMoment(iso: string) {
   return at.getTime() - Date.now() < 6 * 86_400_000
     ? at.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })
     : at.toLocaleDateString(undefined, { day: "numeric", month: "short" })
+}
+
+/** "Workspace: outside maintenance windows" → "Workspace maintenance window closed". */
+function describeRestriction(reason: string) {
+  const match = /^(Workspace|Application): ([\s\S]*)$/.exec(reason)
+  const rule = match?.[2] ?? reason
+  const text = rule === "outside maintenance windows"
+    ? "maintenance window closed"
+    : rule.replace(/^deployment freeze — /, "freeze: ")
+  return match ? `${match[1]} ${text}` : text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "Wed, Dec 16, 10:00" — the year only when it differs. */
+function scheduleMoment(iso: string) {
+  const at = new Date(iso)
+  return at.toLocaleString(undefined, {
+    weekday: "short", month: "short", day: "numeric",
+    year: at.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    hour: "2-digit", minute: "2-digit",
+  })
 }

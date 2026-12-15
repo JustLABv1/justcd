@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@types/mdx": "^2.0.14",
-    "fumadocs-core": "^16.20.4",
+    "fumadocs-core": "^16.20.5",
     "fumadocs-mdx": "^15.6.6",
-    "fumadocs-ui": "^16.20.4",
+    "fumadocs-ui": "^16.20.5",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

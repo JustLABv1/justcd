@@ -1587,6 +1587,29 @@ paths:
       responses:
         '200': { description: Updated provider; secret is not echoed }
         '409': { description: Issuer change rejected for a provider with linked users }
+  /admin/oidc-providers/{providerID}/groups:
+    get:
+      summary: List the group or role mappings that grant workspace roles
+      parameters:
+        - { name: providerID, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Mappings with group, workspaceId, workspaceName and role }
+        '404': { description: Provider not found }
+    post:
+      summary: Map a group or role claim value to a workspace role; applies at once to users whose claim values are known
+      parameters:
+        - { name: providerID, in: path, required: true, schema: { type: string } }
+      responses:
+        '201': { description: Mapping saved }
+    delete:
+      summary: Remove a mapping and the workspace access it granted
+      parameters:
+        - { name: providerID, in: path, required: true, schema: { type: string } }
+        - { name: group, in: query, required: true, schema: { type: string } }
+        - { name: workspaceId, in: query, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Removed }
+        '404': { description: Mapping not found }
 components:
   schemas:
     PublishingServiceSelection:

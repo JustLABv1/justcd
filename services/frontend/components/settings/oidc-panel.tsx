@@ -1,8 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { PlusSignIcon } from "@hugeicons/core-free-icons"
+import { Delete02Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { Badge } from "@/components/panelui/badge"
 import { Button } from "@/components/panelui/button"
 import { AppDialog, DialogCancel, DialogFooter } from "@/components/app-dialog"
@@ -12,14 +12,16 @@ import { RowActions } from "@/components/action-menu"
 import { ConnectionRow, FormField, CheckboxField } from "@/components/ui-kit"
 import { WorkspaceIcon } from "@/components/workspace-ui"
 import { useToast } from "@/components/toast-provider"
-import { api, apiPost } from "@/lib/api"
-import type { OIDCProvider, Workspace } from "@/lib/types"
+import { api, apiDelete, apiPost } from "@/lib/api"
+import type { ListResponse, OIDCGroupRole, OIDCProvider, Workspace } from "@/lib/types"
 import {
   CopyCode,
   deleteItem,
   FieldError,
   InventoryPanel,
+  LoadErrorNotice,
   SectionEmpty,
+  SectionSkeleton,
   useSaving,
   type ActionRunner,
 } from "@/components/settings/shared"
@@ -61,7 +63,7 @@ export function OIDCPanel({
     <div className="space-y-6">
       <InventoryPanel
         title="Identity providers"
-        description="Verified groups from the identity provider can grant workspace roles at each sign-in."
+        description="Groups or roles from the identity provider, such as Keycloak realm roles, can grant workspace roles."
         count={providers.length}
         action={addButton}
       >
@@ -79,7 +81,7 @@ export function OIDCPanel({
                     label={provider.name}
                     items={[
                       { label: "Edit", onSelect: () => setProviderDialog({ editing: provider }), disabled: busy },
-                      ...(workspaces.length ? [{ label: "Assign group access", onSelect: () => setGroupProviderId(provider.id), disabled: busy }] : []),
+                      ...(workspaces.length ? [{ label: "Group and role access", onSelect: () => setGroupProviderId(provider.id), disabled: busy }] : []),
                       deleteItem({
                         name: provider.name,
                         description: "Sign-in through this provider will stop. Its identity links, pending logins, group mappings, and granted workspace access will be removed. User accounts and existing sessions remain.",
@@ -180,8 +182,8 @@ function ProviderDialog({ editing, action, onClose, onSaved }: {
             <Input id="oidc-client" value={clientId} onChange={(event) => setClientId(event.target.value)} {...field("clientId")} />
             {attempted && <FieldError id="oidc-clientId-error">{errors.clientId}</FieldError>}
           </FormField>
-          <FormField label="Groups claim" htmlFor="oidc-groups" hint="Token claim that lists the user's groups.">
-            <Input id="oidc-groups" value={groupsClaim} onChange={(event) => setGroupsClaim(event.target.value)} />
+          <FormField label="Groups or roles claim" htmlFor="oidc-groups" hint="Claim name or dot path. Keycloak realm roles: realm_access.roles; client roles: resource_access.<client-id>.roles.">
+            <Input id="oidc-groups" className="font-mono" placeholder="groups" value={groupsClaim} onChange={(event) => setGroupsClaim(event.target.value)} />
           </FormField>
         </div>
         <FormField label="Client secret" htmlFor="oidc-secret">
@@ -219,6 +221,12 @@ function ProviderDialog({ editing, action, onClose, onSaved }: {
   )
 }
 
+const roleItems = [
+  { value: "viewer", label: "Viewer" },
+  { value: "deployer", label: "Deployer" },
+  { value: "owner", label: "Owner" },
+]
+
 function GroupAccessDialog({ providers, workspaces, initialProviderId, action, onClose }: {
   providers: OIDCProvider[]
   workspaces: Workspace[]
@@ -228,11 +236,27 @@ function GroupAccessDialog({ providers, workspaces, initialProviderId, action, o
 }) {
   const { saving, track } = useSaving()
   const [providerId, setProviderId] = useState(initialProviderId)
+  const [mappings, setMappings] = useState<{ providerId: string; items: OIDCGroupRole[] } | null>(null)
+  const [loadError, setLoadError] = useState<unknown>(null)
+  const [version, setVersion] = useState(0)
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? "")
   const [groupName, setGroupName] = useState("")
   const [groupRole, setGroupRole] = useState("viewer")
   const [attempted, setAttempted] = useState(false)
-  const groupError = groupName.trim() ? "" : "Enter the group claim value."
+  const [removing, setRemoving] = useState<string | null>(null)
+  const provider = providers.find((item) => item.id === providerId)
+  const groupError = groupName.trim() ? "" : "Enter the group or role name."
+  const endpoint = `/api/v1/admin/oidc-providers/${encodeURIComponent(providerId)}/groups`
+
+  useEffect(() => {
+    let active = true
+    api<ListResponse<OIDCGroupRole>>(endpoint)
+      .then((result) => { if (active) { setMappings({ providerId, items: result.items }); setLoadError(null) } })
+      .catch((cause) => { if (active) setLoadError(cause) })
+    return () => { active = false }
+  }, [endpoint, providerId, version])
+  const items = mappings?.providerId === providerId ? mappings.items : null
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (groupError) {
@@ -242,49 +266,99 @@ function GroupAccessDialog({ providers, workspaces, initialProviderId, action, o
     }
     if (!providerId || !workspaceId) return
     const ok = await track(action(
-      () => apiPost(`/api/v1/admin/oidc-providers/${encodeURIComponent(providerId)}/groups`, { group: groupName, workspaceId, role: groupRole }),
-      "Group access saved."
+      () => apiPost(endpoint, { group: groupName.trim(), workspaceId, role: groupRole }),
+      "Access mapping saved."
     ))
-    if (ok) onClose()
+    if (ok) {
+      setGroupName("")
+      setAttempted(false)
+      setVersion((value) => value + 1)
+    }
   }
+
+  async function remove(mapping: OIDCGroupRole) {
+    const key = `${mapping.group}\u0000${mapping.workspaceId}`
+    setRemoving(key)
+    await action(
+      () => apiDelete(`${endpoint}?group=${encodeURIComponent(mapping.group)}&workspaceId=${encodeURIComponent(mapping.workspaceId)}`),
+      `${mapping.group} no longer grants access to ${mapping.workspaceName}.`,
+      () => setVersion((value) => value + 1)
+    )
+    setRemoving(null)
+  }
+
   return (
     <AppDialog
       open
       onOpenChange={(open) => { if (!open) onClose() }}
       busy={saving}
-      title="Assign group access"
-      description="Verified ID-token groups grant the selected workspace role at each sign-in."
+      title="Group and role access"
+      description="Each group or role in the provider's claim grants a workspace role. People get the highest role that applies. Changes apply right away to anyone who has signed in since this was set up, and to everyone else at their next sign-in."
     >
-      <form className="space-y-5" onSubmit={submit} noValidate>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="space-y-6">
+        {providers.length > 1 && (
           <FormField label="Provider" htmlFor="mapping-provider">
-            <FormSelect id="mapping-provider" value={providerId} onValueChange={setProviderId} placeholder="Choose provider" items={providers.map((provider) => ({ value: provider.id, label: provider.name }))} />
+            <FormSelect id="mapping-provider" value={providerId} onValueChange={setProviderId} placeholder="Choose provider" items={providers.map((item) => ({ value: item.id, label: item.name }))} />
           </FormField>
-          <FormField label="Workspace" htmlFor="mapping-workspace">
-            <FormSelect id="mapping-workspace" value={workspaceId} onValueChange={setWorkspaceId} placeholder="Choose workspace" items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} />
-          </FormField>
-          <FormField label="Group claim value" htmlFor="mapping-group">
-            <Input id="mapping-group" placeholder="platform-deployers" value={groupName} onChange={(event) => setGroupName(event.target.value)} aria-invalid={attempted && !!groupError} aria-describedby={attempted && groupError ? "mapping-group-error" : undefined} />
-            {attempted && <FieldError id="mapping-group-error">{groupError}</FieldError>}
-          </FormField>
-          <FormField label="Granted role" htmlFor="mapping-role">
-            <FormSelect
-              id="mapping-role"
-              value={groupRole}
-              onValueChange={setGroupRole}
-              items={[
-                { value: "viewer", label: "Viewer" },
-                { value: "deployer", label: "Deployer" },
-                { value: "owner", label: "Owner" },
-              ]}
-            />
-          </FormField>
-        </div>
-        <DialogFooter>
-          <DialogCancel disabled={saving} />
-          <Button type="submit" loading={saving} loadingText="Saving…" disabled={!providerId || !workspaceId}>Assign access</Button>
-        </DialogFooter>
-      </form>
+        )}
+        <section aria-labelledby="mapping-list-title" className="space-y-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 id="mapping-list-title" className="text-sm font-medium">Current mappings</h3>
+            {provider?.groupsClaim && <span className="text-xs text-muted-foreground">Claim <code className="font-mono">{provider.groupsClaim}</code></span>}
+          </div>
+          {loadError ? (
+            <LoadErrorNotice inline error={loadError} title="Mappings could not be loaded" onRetry={() => setVersion((value) => value + 1)} />
+          ) : !items ? (
+            <SectionSkeleton rows={2} label="Loading mappings" />
+          ) : items.length ? (
+            <ul className="divide-y border-y text-sm">
+              {items.map((mapping) => {
+                const key = `${mapping.group}\u0000${mapping.workspaceId}`
+                return (
+                  <li key={key} className="flex min-w-0 items-center gap-3 py-2">
+                    <code className="min-w-0 truncate font-mono" title={mapping.group}>{mapping.group}</code>
+                    <span className="text-muted-foreground" aria-hidden="true">→</span>
+                    <span className="min-w-0 flex-1 truncate">{mapping.workspaceName}</span>
+                    <Badge variant={mapping.role === "owner" ? "warning" : mapping.role === "deployer" ? "info" : "secondary"}>{roleItems.find((item) => item.value === mapping.role)?.label ?? mapping.role}</Badge>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove ${mapping.group} access to ${mapping.workspaceName}`}
+                      loading={removing === key}
+                      disabled={removing !== null}
+                      onClick={() => void remove(mapping)}
+                    >
+                      <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.8} aria-hidden="true" />
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No mappings yet. Members of this provider get no workspace access until you add one.</p>
+          )}
+        </section>
+        <form className="space-y-4" onSubmit={submit} noValidate aria-labelledby="mapping-add-title">
+          <h3 id="mapping-add-title" className="text-sm font-medium">Add mapping</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <FormField label="Group or role" htmlFor="mapping-group">
+              <Input id="mapping-group" placeholder="justcd-deployers" value={groupName} onChange={(event) => setGroupName(event.target.value)} aria-invalid={attempted && !!groupError} aria-describedby={attempted && groupError ? "mapping-group-error" : undefined} />
+              {attempted && <FieldError id="mapping-group-error">{groupError}</FieldError>}
+            </FormField>
+            <FormField label="Workspace" htmlFor="mapping-workspace">
+              <FormSelect id="mapping-workspace" value={workspaceId} onValueChange={setWorkspaceId} placeholder="Choose workspace" items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} />
+            </FormField>
+            <FormField label="Role" htmlFor="mapping-role">
+              <FormSelect id="mapping-role" value={groupRole} onValueChange={setGroupRole} items={roleItems} />
+            </FormField>
+          </div>
+          <DialogFooter>
+            <DialogCancel disabled={saving}>Close</DialogCancel>
+            <Button type="submit" loading={saving} loadingText="Adding…" disabled={!providerId || !workspaceId}>Add mapping</Button>
+          </DialogFooter>
+        </form>
+      </div>
     </AppDialog>
   )
 }

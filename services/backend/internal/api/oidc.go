@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,13 +133,17 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	var raw map[string]json.RawMessage
 	groups := []string{}
 	if err := idToken.Claims(&raw); err == nil {
-		groups, err = validOIDCClaim(raw[provider.GroupsClaim])
+		value := claimAt(raw, provider.GroupsClaim)
+		groups, err = validOIDCClaim(value)
 		if err != nil {
-			s.Logger.Warn("OIDC group claim rejected", "providerId", providerID, "claim", provider.GroupsClaim, "reason", err.Error(), "jsonType", jsonKind(raw[provider.GroupsClaim]))
+			s.Logger.Warn("OIDC group claim rejected", "providerId", providerID, "claim", provider.GroupsClaim, "reason", err.Error(), "jsonType", jsonKind(value))
 			writeError(w, http.StatusUnauthorized, "OIDC group claim has an invalid format")
 			return
 		}
 	}
+	// Keycloak puts realm and client roles only into the access token
+	// unless a mapper adds them to the ID token too.
+	groups = mergeClaimValues(groups, s.accessTokenClaimValues(ctx, oidcProvider, provider, token.AccessToken))
 	user, err := s.Store.ResolveOIDCUser(ctx, provider.ID, claims.Subject, strings.ToLower(claims.Email), claims.Name, groups)
 	if errors.Is(err, store.ErrOIDCSignupDisabled) || errors.Is(err, store.ErrOIDCDomainNotAllowed) {
 		writeError(w, http.StatusForbidden, err.Error()+"; ask an instance administrator to add you")
@@ -249,7 +254,7 @@ func (s *Server) saveOIDCProvider(w http.ResponseWriter, r *http.Request, updati
 		claim = "groups"
 	}
 	if len(claim) > 128 || strings.ContainsAny(claim, " \t\r\n") {
-		writeError(w, http.StatusBadRequest, "groupsClaim must be a short claim name")
+		writeError(w, http.StatusBadRequest, "groupsClaim must be a claim name or dot path, such as groups or realm_access.roles")
 		return
 	}
 	enabled := true
@@ -306,6 +311,38 @@ func (s *Server) deleteOIDCProvider(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) listOIDCGroupRoles(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.Store.OIDCProviderByID(r.Context(), r.PathValue("providerID")); err != nil {
+		writeError(w, http.StatusNotFound, "OIDC provider not found")
+		return
+	}
+	items, err := s.Store.ListOIDCGroupRoles(r.Context(), r.PathValue("providerID"))
+	if err != nil {
+		writeStoreError(w, "could not load group mappings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) deleteOIDCGroupRole(w http.ResponseWriter, r *http.Request) {
+	providerID := r.PathValue("providerID")
+	group, workspaceID := r.URL.Query().Get("group"), r.URL.Query().Get("workspaceId")
+	if group == "" || workspaceID == "" {
+		writeError(w, http.StatusBadRequest, "group and workspaceId are required")
+		return
+	}
+	if err := s.Store.DeleteOIDCGroupRole(r.Context(), currentUser(r).ID, providerID, group, workspaceID); err != nil {
+		if errors.Is(err, store.ErrOIDCGroupRoleNotFound) {
+			writeError(w, http.StatusNotFound, "group mapping not found")
+		} else {
+			writeStoreError(w, "could not remove group mapping")
+		}
+		return
+	}
+	_ = s.Store.Audit(r.Context(), currentUser(r).ID, "oidc_group_role.deleted", "oidc_provider", providerID, map[string]string{"group": group, "workspaceId": workspaceID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) addOIDCGroupRole(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Group       string `json:"group"`
@@ -321,12 +358,76 @@ func (s *Server) addOIDCGroupRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "group, workspaceId, and a valid role are required")
 		return
 	}
-	if err := s.Store.AddOIDCGroupRole(r.Context(), r.PathValue("providerID"), input.Group, input.WorkspaceID, input.Role); err != nil {
+	if err := s.Store.AddOIDCGroupRole(r.Context(), currentUser(r).ID, r.PathValue("providerID"), input.Group, input.WorkspaceID, input.Role); err != nil {
 		writeError(w, http.StatusBadRequest, "could not add group mapping")
 		return
 	}
 	_ = s.Store.Audit(r.Context(), currentUser(r).ID, "oidc_group_role.created", "oidc_provider", r.PathValue("providerID"), map[string]string{"group": input.Group, "workspaceId": input.WorkspaceID, "role": input.Role})
 	writeJSON(w, http.StatusCreated, map[string]string{"group": input.Group, "workspaceId": input.WorkspaceID, "role": input.Role})
+}
+
+// accessTokenClaimValues reads the group claim from the access token when it
+// is a JWT signed by the provider and issued to this client. Opaque tokens and
+// tokens that fail verification add nothing.
+func (s *Server) accessTokenClaimValues(ctx context.Context, issuer *oidc.Provider, provider store.OIDCProvider, accessToken string) []string {
+	if strings.Count(accessToken, ".") != 2 {
+		return nil
+	}
+	token, err := issuer.Verifier(&oidc.Config{SkipClientIDCheck: true}).Verify(ctx, accessToken)
+	if err != nil {
+		s.Logger.Debug("OIDC access token not used for groups", "providerId", provider.ID, "error", err)
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := token.Claims(&raw); err != nil {
+		return nil
+	}
+	var azp string
+	_ = json.Unmarshal(raw["azp"], &azp)
+	if azp != provider.ClientID && !slices.Contains(token.Audience, provider.ClientID) {
+		return nil
+	}
+	value := claimAt(raw, provider.GroupsClaim)
+	values, err := validOIDCClaim(value)
+	if err != nil {
+		s.Logger.Warn("OIDC access token group claim ignored", "providerId", provider.ID, "claim", provider.GroupsClaim, "reason", err.Error(), "jsonType", jsonKind(value))
+		return nil
+	}
+	return values
+}
+
+// claimAt follows a dot path such as realm_access.roles through nested claim
+// objects. A key may itself contain dots (Keycloak client IDs often do, as in
+// resource_access.my.app.roles), so an exact key wins, then the longest prefix
+// that names an object.
+func claimAt(raw map[string]json.RawMessage, path string) json.RawMessage {
+	if value, ok := raw[path]; ok {
+		return value
+	}
+	parts := strings.Split(path, ".")
+	for i := len(parts) - 1; i >= 1; i-- {
+		value, ok := raw[strings.Join(parts[:i], ".")]
+		if !ok {
+			continue
+		}
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(value, &nested) != nil {
+			continue
+		}
+		if found := claimAt(nested, strings.Join(parts[i:], ".")); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func mergeClaimValues(values, more []string) []string {
+	for _, value := range more {
+		if !slices.Contains(values, value) {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 func validOIDCClaim(raw json.RawMessage) ([]string, error) {

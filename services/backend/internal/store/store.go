@@ -424,26 +424,10 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, providerID, subject, email,
 			user.DisplayName = displayName
 		}
 	}
-	var previousGrants []byte
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID).Scan(&previousGrants); err != nil {
-		return User{}, err
+	if groups == nil {
+		groups = []string{}
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID); err != nil {
-		return User{}, err
-	}
-	if len(groups) > 0 {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO oidc_membership_grants(provider_id,user_id,workspace_id,role)
-			SELECT provider_id,$2,workspace_id,CASE
-			WHEN BOOL_OR(role='owner') THEN 'owner'
-			WHEN BOOL_OR(role='deployer') THEN 'deployer'
-			ELSE 'viewer' END
-			FROM oidc_group_roles WHERE provider_id=$1 AND group_name=ANY($3) GROUP BY provider_id,workspace_id
-			ON CONFLICT(provider_id,user_id,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, user.ID, groups); err != nil {
-			return User{}, err
-		}
-	}
-	var currentGrants []byte
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID).Scan(&currentGrants); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE oidc_identities SET claim_values=$3 WHERE provider_id=$1 AND subject=$2`, providerID, subject, groups); err != nil {
 		return User{}, err
 	}
 	if created {
@@ -465,17 +449,146 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, providerID, subject, email,
 			return User{}, err
 		}
 	}
-	if string(previousGrants) != string(currentGrants) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(actor_id,action,resource_type,resource_id,details) VALUES($1,'user.oidc_access_updated','user',$1,jsonb_build_object('providerId',$2::text,'previousRoles',$3::jsonb,'roles',$4::jsonb))`, user.ID, providerID, string(previousGrants), string(currentGrants)); err != nil {
-			return User{}, err
-		}
+	if err := applyOIDCGrants(ctx, tx, providerID, user.ID, user.ID, groups); err != nil {
+		return User{}, err
 	}
 	return user, tx.Commit()
 }
 
-func (s *Store) AddOIDCGroupRole(ctx context.Context, providerID, groupName, workspaceID, role string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO oidc_group_roles(provider_id,group_name,workspace_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,group_name,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, groupName, workspaceID, role)
+// applyOIDCGrants replaces a user's workspace roles from one provider with
+// those its group mappings give for the presented claim values, the highest
+// role per workspace winning, and records any change.
+func applyOIDCGrants(ctx context.Context, tx *sql.Tx, providerID, userID, actorID string, groups []string) error {
+	var previous []byte
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID).Scan(&previous); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID); err != nil {
+		return err
+	}
+	if len(groups) > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO oidc_membership_grants(provider_id,user_id,workspace_id,role)
+			SELECT provider_id,$2,workspace_id,CASE
+			WHEN BOOL_OR(role='owner') THEN 'owner'
+			WHEN BOOL_OR(role='deployer') THEN 'deployer'
+			ELSE 'viewer' END
+			FROM oidc_group_roles WHERE provider_id=$1 AND group_name=ANY($3) GROUP BY provider_id,workspace_id
+			ON CONFLICT(provider_id,user_id,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, userID, groups); err != nil {
+			return err
+		}
+	}
+	var current []byte
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID).Scan(&current); err != nil {
+		return err
+	}
+	if string(previous) == string(current) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit_events(actor_id,action,resource_type,resource_id,details) VALUES($1,'user.oidc_access_updated','user',$2,jsonb_build_object('providerId',$3::text,'previousRoles',$4::jsonb,'roles',$5::jsonb))`, actorID, userID, providerID, string(previous), string(current))
 	return err
+}
+
+// OIDCGroupRole grants a workspace role to everyone whose group or role claim
+// contains Group.
+type OIDCGroupRole struct {
+	Group         string `json:"group"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	Role          string `json:"role"`
+}
+
+// ErrOIDCGroupRoleNotFound reports a mapping that does not exist.
+var ErrOIDCGroupRoleNotFound = errors.New("group mapping not found")
+
+func (s *Store) ListOIDCGroupRoles(ctx context.Context, providerID string) ([]OIDCGroupRole, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT g.group_name,g.workspace_id,w.name,g.role FROM oidc_group_roles g JOIN workspaces w ON w.id=g.workspace_id WHERE g.provider_id=$1 ORDER BY g.group_name,w.name`, providerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]OIDCGroupRole, 0)
+	for rows.Next() {
+		var item OIDCGroupRole
+		if err := rows.Scan(&item.Group, &item.WorkspaceID, &item.WorkspaceName, &item.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// AddOIDCGroupRole saves a mapping and applies it at once to everyone whose
+// claim values from their last sign-in are known.
+func (s *Store) AddOIDCGroupRole(ctx context.Context, actorID, providerID, groupName, workspaceID, role string) error {
+	return s.changeOIDCGroupRoles(ctx, actorID, providerID, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO oidc_group_roles(provider_id,group_name,workspace_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,group_name,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, groupName, workspaceID, role)
+		return err
+	})
+}
+
+// DeleteOIDCGroupRole removes a mapping and the access it gave.
+func (s *Store) DeleteOIDCGroupRole(ctx context.Context, actorID, providerID, groupName, workspaceID string) error {
+	return s.changeOIDCGroupRoles(ctx, actorID, providerID, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM oidc_group_roles WHERE provider_id=$1 AND group_name=$2 AND workspace_id=$3`, providerID, groupName, workspaceID)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return ErrOIDCGroupRoleNotFound
+		}
+		// Identities without known claim values cannot be recomputed; drop
+		// the role this mapping may have given them rather than leave it.
+		_, err = tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants g USING oidc_identities i
+			WHERE g.provider_id=$1 AND g.workspace_id=$2 AND i.provider_id=g.provider_id AND i.user_id=g.user_id AND i.claim_values IS NULL`, providerID, workspaceID)
+		return err
+	})
+}
+
+func (s *Store) changeOIDCGroupRoles(ctx context.Context, actorID, providerID string, change func(*sql.Tx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// One change at a time per provider, so two edits cannot interleave grants.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM oidc_providers WHERE id=$1 FOR UPDATE`, providerID); err != nil {
+		return err
+	}
+	if err := change(tx); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT i.user_id,to_jsonb(i.claim_values)::text FROM oidc_identities i JOIN users u ON u.id=i.user_id
+		WHERE i.provider_id=$1 AND i.claim_values IS NOT NULL AND NOT u.disabled AND u.deleted_at IS NULL ORDER BY i.user_id`, providerID)
+	if err != nil {
+		return err
+	}
+	type identity struct {
+		userID string
+		values []string
+	}
+	var identities []identity
+	for rows.Next() {
+		var item identity
+		var values string
+		if err := rows.Scan(&item.userID, &values); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := json.Unmarshal([]byte(values), &item.values); err != nil {
+			rows.Close()
+			return err
+		}
+		identities = append(identities, item)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, item := range identities {
+		if err := applyOIDCGrants(ctx, tx, providerID, item.userID, actorID, item.values); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateUser(ctx context.Context, user User, passwordHash string) (User, error) {

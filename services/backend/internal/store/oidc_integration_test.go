@@ -44,7 +44,7 @@ func TestIntegrationOIDCUserMapping(t *testing.T) {
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO workspaces(id,name) VALUES('oidc-workspace','Test')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddOIDCGroupRole(ctx, "oidc-test", "developers", "oidc-workspace", "deployer"); err != nil {
+	if err := s.AddOIDCGroupRole(ctx, "", "oidc-test", "developers", "oidc-workspace", "deployer"); err != nil {
 		t.Fatal(err)
 	}
 	user, err := s.ResolveOIDCUser(ctx, "oidc-test", "new-subject", "new@example.invalid", "New User", []string{"developers"})
@@ -70,6 +70,56 @@ func TestIntegrationOIDCUserMapping(t *testing.T) {
 	if err != nil || linked.ID != "oidc-existing" {
 		t.Fatalf("link and update profile: %+v %v", linked, err)
 	}
+
+	// Mapping changes apply at once to identities whose claim values are known.
+	if _, err := s.ResolveOIDCUser(ctx, "oidc-test", "new-subject", "new@example.invalid", "New User", []string{"realm-owners"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO users(id,email) VALUES('oidc-unknown','unknown@example.invalid')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO oidc_identities(provider_id,subject,user_id) VALUES('oidc-test','unknown-subject','oidc-unknown')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO oidc_membership_grants(provider_id,user_id,workspace_id,role) VALUES('oidc-test','oidc-unknown','oidc-workspace','viewer')`); err != nil {
+		t.Fatal(err)
+	}
+	grantOf := func(userID string) string {
+		var role string
+		if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE((SELECT role FROM oidc_membership_grants WHERE provider_id='oidc-test' AND user_id=$1 AND workspace_id='oidc-workspace'),'')`, userID).Scan(&role); err != nil {
+			t.Fatal(err)
+		}
+		return role
+	}
+	if role := grantOf(user.ID); role != "" {
+		t.Fatalf("no mapping yet: %q", role)
+	}
+	if err := s.AddOIDCGroupRole(ctx, "oidc-existing", "oidc-test", "realm-owners", "oidc-workspace", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if role := grantOf(user.ID); role != "owner" {
+		t.Fatalf("added mapping should apply at once: %q", role)
+	}
+	if role := grantOf("oidc-unknown"); role != "viewer" {
+		t.Fatalf("unknown claim values must be left alone on add: %q", role)
+	}
+	mappings, err := s.ListOIDCGroupRoles(ctx, "oidc-test")
+	if err != nil || len(mappings) != 2 || mappings[1].Group != "realm-owners" || mappings[1].WorkspaceName != "Test" {
+		t.Fatalf("list mappings: %+v %v", mappings, err)
+	}
+	if err := s.DeleteOIDCGroupRole(ctx, "oidc-existing", "oidc-test", "realm-owners", "oidc-workspace"); err != nil {
+		t.Fatal(err)
+	}
+	if role := grantOf(user.ID); role != "" {
+		t.Fatalf("removed mapping should revoke at once: %q", role)
+	}
+	if role := grantOf("oidc-unknown"); role != "" {
+		t.Fatalf("removed mapping should revoke grants of unknown claim values: %q", role)
+	}
+	if err := s.DeleteOIDCGroupRole(ctx, "oidc-existing", "oidc-test", "realm-owners", "oidc-workspace"); err != ErrOIDCGroupRoleNotFound {
+		t.Fatalf("missing mapping: %v", err)
+	}
+
 	provider, err := s.OIDCProviderByID(ctx, "oidc-test")
 	if err != nil {
 		t.Fatal(err)
@@ -93,8 +143,9 @@ func TestIntegrationOIDCUserMapping(t *testing.T) {
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE action LIKE 'user.oidc_%'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 6 {
-		t.Fatalf("expected 6 audit events, got %d", count)
+	// Six from the sign-ins, two from the mapping that was added and removed.
+	if count != 8 {
+		t.Fatalf("expected 8 audit events, got %d", count)
 	}
 	if err := s.DeleteOIDCProvider(ctx, "oidc-test"); err != nil {
 		t.Fatal(err)

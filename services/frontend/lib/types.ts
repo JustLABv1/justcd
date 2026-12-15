@@ -704,6 +704,14 @@ export type OIDCProvider = {
   enabled?: boolean
 }
 
+/** A group or role claim value that grants a workspace role at sign-in. */
+export type OIDCGroupRole = {
+  group: string
+  workspaceId: string
+  workspaceName: string
+  role: "viewer" | "deployer" | "owner"
+}
+
 export type ListResponse<T> = { items: T[] }
 export type BackgroundTask<T = unknown> = {
   id: string

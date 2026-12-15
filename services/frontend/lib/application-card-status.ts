@@ -1,7 +1,7 @@
-import { applicationAttentionReason } from "./application-status.ts"
+import { applicationAttentionReason, isPaused, pauseLabel } from "./application-status.ts"
 import type { Application } from "./types"
 
-export type CardTone = "success" | "destructive" | "warning" | "neutral"
+export type CardTone = "success" | "destructive" | "warning" | "neutral" | "paused"
 export type CardBadge = { key: "definition" | "delivery" | "runtime" | "paused" | "decommissioning"; title: string; status: string; tone: CardTone }
 export type CardStatus = {
   /** Status badges in display order. At most one is `warning` or `destructive`. */
@@ -25,15 +25,17 @@ export type CardStatus = {
  * Two bare words ("Degraded", "Unknown") side by side did not say which one was the runtime.
  */
 export function badgeLabel(badge: Pick<CardBadge, "key" | "status">) {
+  // A pause names its cluster: keep the name as written.
+  if (badge.key === "paused" && badge.status.startsWith("Paused")) return badge.status
   const status = badge.status.replaceAll("_", " ").toLowerCase()
   if (badge.key === "runtime") return `Runtime ${status}`
   if (badge.key === "delivery") return status === "synced" ? "Synced" : status === "deletion pending" ? "Deletion pending" : `Delivery ${status}`
   return status.charAt(0).toUpperCase() + status.slice(1)
 }
 
-type CardApplication = Pick<Application, "health" | "healthCondition" | "statusIssues" | "decommissioning" | "autoSyncPaused" | "retryTerminalReason" | "retryNextAt"> & { configurationMissing?: boolean }
+type CardApplication = Pick<Application, "health" | "healthCondition" | "statusIssues" | "decommissioning" | "autoSyncPaused" | "clusterSyncPaused" | "pausedAt" | "pauseReason" | "clusterName" | "retryTerminalReason" | "retryNextAt"> & { configurationMissing?: boolean }
 
-const rank: Record<CardTone, number> = { destructive: 3, warning: 2, neutral: 1, success: 0 }
+const rank: Record<CardTone, number> = { destructive: 3, warning: 2, neutral: 1, paused: 1, success: 0 }
 
 /** Explicit on purpose: a delivery state is coloured exactly when it puts the application on the attention list. */
 function deliveryTone(health: string): CardTone {
@@ -76,6 +78,25 @@ export function applicationCardStatus(app: CardApplication, options: { blocked?:
     ...(app.decommissioning && !decommissioned ? [{ key: "decommissioning" as const, title: "Lifecycle", status: "Decommissioning", tone: "warning" as const }] : []),
   ]
   const own = items
+
+  // A deliberate pause is its own state: no problem colours, no attention signal.
+  // A pending deletion review still asks for a decision.
+  if (isPaused(app) && !needsDecision) {
+    const pausedBadge: CardBadge = { key: "paused", title: "Paused", status: pauseLabel(app) ?? "Paused", tone: "paused" }
+    const facts: CardBadge[] = own.filter((item) => item.key !== "paused").map(({ consequence: _consequence, ...item }) => {
+      void _consequence
+      return { ...item, tone: "neutral" as const }
+    })
+    return {
+      badges: [pausedBadge, ...facts],
+      reason: (app.pausedAt ? app.pauseReason : null) || null,
+      signal: "neutral",
+      needsDecision: false,
+      edge: null,
+      primary: pausedBadge,
+      others: facts,
+    }
+  }
 
   let signalItem: (typeof own)[number] | undefined
   if (needsDecision) {

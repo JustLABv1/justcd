@@ -136,6 +136,8 @@ func (s *Server) routes() {
 	s.Mux.Handle("POST /api/v1/workspace-connection-shares/{shareID}/decline", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.declineWorkspaceConnectionShare))))
 	s.Mux.Handle("DELETE /api/v1/workspace-connection-shares/{shareID}", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.revokeWorkspaceConnectionShare))))
 	s.Mux.Handle("PUT /api/v1/workspace-connection-shares/{shareID}/credential", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.setSharedGitCredential))))
+	s.Mux.Handle("POST /api/v1/clusters/{clusterID}/pause", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.pauseCluster))))
+	s.Mux.Handle("POST /api/v1/clusters/{clusterID}/resume", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.resumeCluster))))
 	s.Mux.Handle("POST /api/v1/clusters/{clusterID}/test", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.testCluster))))
 	s.Mux.Handle("GET /api/v1/clusters/{clusterID}/tests", s.requireAuth(http.HandlerFunc(s.listClusterPermissionTests)))
 	s.Mux.Handle("POST /api/v1/clusters/{clusterID}/bindings", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.createNamespaceBinding))))
@@ -235,6 +237,7 @@ func (s *Server) routes() {
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/ignore-selectors", s.requireAuth(http.HandlerFunc(s.listIgnoreSelectors)))
 	s.Mux.Handle("POST /api/v1/applications/{applicationID}/ignore-selectors", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.createIgnoreSelector))))
 	s.Mux.Handle("DELETE /api/v1/applications/{applicationID}/ignore-selectors/{selectorID}", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.deleteIgnoreSelector))))
+	s.Mux.Handle("PUT /api/v1/applications/{applicationID}/pause-state", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.setApplicationPauseState))))
 	s.Mux.Handle("POST /api/v1/applications/{applicationID}/pause", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.pauseApplication))))
 	s.Mux.Handle("POST /api/v1/applications/{applicationID}/resource-actions", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.applicationResourceAction))))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/resources", s.requireAuth(http.HandlerFunc(s.listApplicationResources)))
@@ -272,7 +275,9 @@ func (s *Server) routes() {
 	s.Mux.Handle("POST /api/v1/admin/oidc-providers", s.requireAuth(s.requireAdmin(s.requireCSRF(http.HandlerFunc(s.createOIDCProvider)))))
 	s.Mux.Handle("DELETE /api/v1/admin/oidc-providers/{providerID}", s.requireAuth(s.requireAdmin(s.requireCSRF(http.HandlerFunc(s.deleteOIDCProvider)))))
 	s.Mux.Handle("PUT /api/v1/admin/oidc-providers/{providerID}", s.requireAuth(s.requireAdmin(s.requireCSRF(http.HandlerFunc(s.updateOIDCProvider)))))
+	s.Mux.Handle("GET /api/v1/admin/oidc-providers/{providerID}/groups", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.listOIDCGroupRoles))))
 	s.Mux.Handle("POST /api/v1/admin/oidc-providers/{providerID}/groups", s.requireAuth(s.requireAdmin(s.requireCSRF(http.HandlerFunc(s.addOIDCGroupRole)))))
+	s.Mux.Handle("DELETE /api/v1/admin/oidc-providers/{providerID}/groups", s.requireAuth(s.requireAdmin(s.requireCSRF(http.HandlerFunc(s.deleteOIDCGroupRole)))))
 
 	s.Mux.HandleFunc("GET /api/v1/openapi.yaml", s.serveOpenAPI)
 }

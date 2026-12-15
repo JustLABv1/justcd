@@ -73,6 +73,10 @@ export type Cluster = {
   operationsPerMinute: number
   shared?: boolean
   ownerWorkspaceName?: string
+  /** Set while every deployment to the cluster is held. */
+  syncPausedAt?: string
+  syncPausedByName?: string
+  syncPauseReason?: string
   createdAt: string
 }
 
@@ -320,6 +324,12 @@ export type Application = {
   statusIssues: { source: string; summary: string; observedAt: string; code?: string; action?: string; resource?: Identity; remediation?: string; causes?: { field?: string; reason: string; message: string }[] }[]
   decommissioning: boolean
   autoSyncPaused?: boolean
+  /** The target cluster is paused: deployments wait, the application's own pause state is unchanged. */
+  clusterSyncPaused?: boolean
+  /** Set while a person has paused the application. Unlike autoSyncPaused, JustCD never sets it itself. */
+  pausedAt?: string
+  pausedByName?: string
+  pauseReason?: string
   rollbackResumeAvailable?: boolean
   rollbackResumeRequiresRevision?: boolean
   approvalPolicyOverride?: ApprovalPolicyOverride
@@ -692,6 +702,14 @@ export type OIDCProvider = {
   redirectUrl?: string
   groupsClaim?: string
   enabled?: boolean
+}
+
+/** A group or role claim value that grants a workspace role at sign-in. */
+export type OIDCGroupRole = {
+  group: string
+  workspaceId: string
+  workspaceName: string
+  role: "viewer" | "deployer" | "owner"
 }
 
 export type ListResponse<T> = { items: T[] }

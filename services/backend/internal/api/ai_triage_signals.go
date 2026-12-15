@@ -58,6 +58,10 @@ var stuckPodReasons = map[string]bool{
 }
 
 func attentionNeeded(app store.Application) bool {
+	// A deliberate pause of the application or its cluster is not a problem to triage.
+	if app.PausedAt != nil || app.ClusterSyncPaused {
+		return false
+	}
 	switch app.Health {
 	case "out_of_sync", "deletion_pending", "degraded", "failed", "error":
 		return true
@@ -214,7 +218,7 @@ func classifyApplication(app store.Application, observed []store.ObservedResourc
 		signal.Category = categoryDegradedServing
 	case len(app.StatusIssues) > 0:
 		signal.Category = categoryBlockedDelivery
-	case app.AutoSyncPaused && !app.ConfigurationMissing:
+	case (app.AutoSyncPaused || app.ClusterSyncPaused || app.PausedAt != nil) && !app.ConfigurationMissing:
 		signal.Category = categoryPaused
 	default:
 		signal.Category = categoryNeedsReview
@@ -230,6 +234,12 @@ func classifyApplication(app store.Application, observed []store.ObservedResourc
 	}
 	if app.AutoSyncPaused {
 		signal.Facts = append(signal.Facts, "auto-sync is paused")
+	}
+	if app.PausedAt != nil {
+		signal.Facts = append(signal.Facts, "the application is paused")
+	}
+	if app.ClusterSyncPaused {
+		signal.Facts = append(signal.Facts, "deployments to the target cluster are paused")
 	}
 	if len(signal.Facts) == 0 {
 		signal.Facts = append(signal.Facts, fmt.Sprintf("sync %s, runtime %s", strings.ReplaceAll(app.Health, "_", " "), strings.ToLower(string(app.HealthCondition.Status))))

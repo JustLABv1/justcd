@@ -21,7 +21,12 @@ import (
 )
 
 func main() {
-	logger := slog.New(observability.NewLogHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	level, levelErr := observability.ParseLogLevel(os.Getenv("JUSTCD_LOG_LEVEL"))
+	logger := slog.New(observability.NewLogHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
+	if levelErr != nil {
+		logger.Error("JustCD stopped", "error", observability.StartupError{Err: levelErr})
+		os.Exit(1)
+	}
 	if err := runCommand(logger, os.Args[1:]); err != nil {
 		logger.Error("JustCD stopped", "error", observability.StartupError{Err: err})
 		os.Exit(1)

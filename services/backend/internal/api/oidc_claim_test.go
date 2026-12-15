@@ -33,3 +33,38 @@ func TestValidOIDCClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestClaimAt(t *testing.T) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{
+		"groups": ["g"],
+		"realm_access": {"roles": ["deployers", "offline_access"]},
+		"resource_access": {"my.app": {"roles": ["owners"]}, "other": {"roles": ["x"]}},
+		"https://example.com/groups": ["url"],
+		"plain": "value"
+	}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"groups":                       `["g"]`,
+		"realm_access.roles":           `["deployers", "offline_access"]`,
+		"resource_access.my.app.roles": `["owners"]`,
+		"resource_access.other.roles":  `["x"]`,
+		"https://example.com/groups":   `["url"]`,
+		"realm_access.missing":         ``,
+		"plain.roles":                  ``,
+		"missing":                      ``,
+	}
+	for path, want := range cases {
+		if got := string(claimAt(raw, path)); got != want {
+			t.Errorf("%s: got %q want %q", path, got, want)
+		}
+	}
+}
+
+func TestMergeClaimValues(t *testing.T) {
+	got := mergeClaimValues([]string{"a", "b"}, []string{"b", "c"})
+	if strings.Join(got, ",") != "a,b,c" {
+		t.Fatalf("merge: %v", got)
+	}
+}

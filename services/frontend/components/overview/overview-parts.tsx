@@ -42,6 +42,8 @@ export function FrameLink({ href, children }: { href: string; children: ReactNod
 type SummaryProps = {
   total: number
   healthy: number
+  /** Deliberately paused: left out of the healthy ratio. */
+  paused?: number
   approvals: number
   failedSyncs: { failed: number; total: number; label: string } | null
   connections: { total: number; problems: number; critical: boolean; loaded: boolean }
@@ -55,20 +57,21 @@ const quiet = (value: number | string) => value === 0 || value === "–" ? "text
  * The workspace at a glance: one strip of figures that link to where they come from.
  * "Needs attention" is not repeated here: the digest under it already counts it.
  */
-export function SummaryKpis({ total, healthy, approvals, failedSyncs, connections, hrefs }: SummaryProps) {
+export function SummaryKpis({ total, healthy, paused = 0, approvals, failedSyncs, connections, hrefs }: SummaryProps) {
+  const active = total - paused
   const failed = failedSyncs?.failed ?? "–"
   const reachable = connections.total - connections.problems
   const entries = [
     {
       label: "Applications", value: total, href: hrefs.applications, icon: Layers01Icon, tone: "neutral",
-      note: total ? (
+      note: !total ? "No applications yet" : !active ? `All ${paused} paused` : (
         <span className="flex w-full min-w-0 items-center gap-2">
           <span aria-hidden="true" className="flex h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-warning/70">
-            <span className="h-full bg-success" style={{ width: `${100 * healthy / total}%` }} />
+            <span className="h-full bg-success" style={{ width: `${100 * healthy / active}%` }} />
           </span>
-          <span className="shrink-0">{healthy} of {total} healthy</span>
+          <span className="shrink-0">{healthy} of {active} healthy{paused ? ` · ${paused} paused` : ""}</span>
         </span>
-      ) : "No applications yet",
+      ),
     },
     { label: "Awaiting approval", value: approvals, note: approvals ? "Plans to review" : "Nothing to review", href: hrefs.approvals, icon: Task01Icon, tone: approvals ? "caution" : "neutral" },
     { label: "Failed syncs", value: failed, note: failedSyncs ? `${failedSyncs.total} run${failedSyncs.total === 1 ? "" : "s"} · ${failedSyncs.label}` : "7 days", href: hrefs.syncs, icon: Alert02Icon, tone: failedSyncs?.failed ? "bad" : "neutral" },

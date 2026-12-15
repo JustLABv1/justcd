@@ -51,7 +51,49 @@ func applicationSchedule(ctx context.Context, q policyQuery, id string, now time
 	if err != nil {
 		return schedule.Decision{}, err
 	}
-	return schedule.Evaluate([]schedule.ScopedPolicy{{Scope: "Workspace", Policy: workspace}, {Scope: "Application", Policy: app}}, now), nil
+	decision := schedule.Evaluate([]schedule.ScopedPolicy{{Scope: "Workspace", Policy: workspace}, {Scope: "Application", Policy: app}}, now)
+	hold, err := pauseHold(ctx, q, id)
+	if err != nil {
+		return schedule.Decision{}, err
+	}
+	if hold != "" {
+		// A pause has no end time, so no next allowed start can be predicted.
+		decision.Allowed, decision.NextAllowedAt = false, nil
+		decision.Reasons = append([]string{hold}, decision.Reasons...)
+	}
+	return decision, nil
+}
+
+// pauseHold returns the waiting reason when the application or its cluster is
+// paused, or an empty string when deployments may proceed. Emergency schedule
+// overrides never bypass a pause.
+func pauseHold(ctx context.Context, q policyQuery, applicationID string) (string, error) {
+	var clusterName, clusterReason, appReason string
+	var clusterPaused, appPaused bool
+	if err := q.QueryRowContext(ctx, `SELECT c.name,c.sync_paused_at IS NOT NULL,c.sync_pause_reason,a.paused_at IS NOT NULL,a.pause_reason FROM applications a JOIN clusters c ON c.id=a.cluster_id WHERE a.id=$1`, applicationID).Scan(&clusterName, &clusterPaused, &clusterReason, &appPaused, &appReason); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	withReason := func(text, reason string) string {
+		if reason != "" {
+			return text + " — " + reason
+		}
+		return text
+	}
+	if appPaused {
+		return withReason("Application paused", appReason), nil
+	}
+	if clusterPaused {
+		return withReason("Cluster "+clusterName+": deployments paused", clusterReason), nil
+	}
+	return "", nil
+}
+
+// PauseHold reports whether a pause of the application or its cluster holds its deployments.
+func (s *Store) PauseHold(ctx context.Context, applicationID string) (string, error) {
+	return pauseHold(ctx, s.DB, applicationID)
 }
 func (s *Store) ApplicationSchedule(ctx context.Context, id string) (schedule.Decision, error) {
 	return applicationSchedule(ctx, s.DB, id, time.Now())

@@ -257,7 +257,7 @@ func (s *Service) RefreshApplicationHealth(ctx context.Context, app store.Applic
 	if observeErr != nil && !strings.Contains(observeErr.Error(), "demo cluster is intentionally unreachable") {
 		warnings = append(warnings, "Some Kubernetes resources could not be read; health may be partial.")
 	}
-	condition := apphealth.Evaluate(identities, resources, warnings, app.AutoSyncPaused || app.Decommissioning, time.Now().UTC())
+	condition := apphealth.Evaluate(identities, resources, warnings, app.AutoSyncPaused || app.ClusterSyncPaused || app.PausedAt != nil || app.Decommissioning, time.Now().UTC())
 	if err := s.Store.RecordApplicationHealthCondition(publicationCtx, app.ID, condition); err != nil {
 		return err
 	}

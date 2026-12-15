@@ -26,7 +26,7 @@ import { SyncHistoryChartView } from "@/components/application/sync-history-char
 import { useSyncHistory } from "@/hooks/use-sync-history"
 import { summarizeSyncHistory } from "@/lib/sync-history"
 import { ago } from "@/lib/relative-time"
-import { applicationAttentionReason, attentionTab, tabActionLabel } from "@/lib/application-status"
+import { applicationAttentionReason, attentionTab, isPaused, tabActionLabel } from "@/lib/application-status"
 import { clusterHealth, gitSourceHealth, isCheckStalled, type ConnectionHealth } from "@/lib/connection-health"
 import type { TriageSeverity } from "@/lib/types"
 
@@ -61,6 +61,7 @@ export default function OverviewPage() {
   const model = useMemo(() => {
     const attention = applications.filter(needsAttention)
     const synced = applications.filter(isApplicationHealthy).length
+    const paused = applications.filter(isPaused).length
     const other = applications.length - attention.length - synced
     const stalled = applications.filter((app) => isCheckStalled(app, now) && !needsAttention(app))
     const rows: ConnectionRow[] = [
@@ -74,14 +75,15 @@ export default function OverviewPage() {
         health: gitSourceHealth(source, applications),
       })),
     ].sort((a, b) => ["critical", "warning", "unknown", "healthy"].indexOf(a.health.level) - ["critical", "warning", "unknown", "healthy"].indexOf(b.health.level))
-    return { attention, synced, other, stalled, rows }
+    return { attention, synced, paused, other, stalled, rows }
   }, [applications, health, now])
 
   const total = applications.length
   const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""
   const listHref = (status?: string) => (workspaceId ? `/applications${qs}${status ? `&status=${status}` : ""}` : "/workspaces")
   const connectionsHref = workspaceId ? `/workspaces/${workspaceId}/connections/git-sources` : "/workspaces"
-  const { attention, synced, stalled, rows } = model
+  const clustersHref = workspaceId ? `/workspaces/${workspaceId}/connections/clusters` : "/workspaces"
+  const { attention, synced, paused, stalled, rows } = model
   const triage = useTriage(workspaceId ?? "")
   const ranked = new Set(triage.triage?.items.map((item) => item.applicationId) ?? [])
   // Applications ranked by triage are shown there; the rest (for example stalled checks) keep the plain rows.
@@ -162,7 +164,7 @@ export default function OverviewPage() {
           </>
         }
       />
-      {workspaceId && <DeploymentScheduleNotice key={workspaceId} scope="workspaces" id={workspaceId} />}
+      {workspaceId && <DeploymentScheduleNotice key={workspaceId} layout="alert" scope="workspaces" id={workspaceId} scheduleHref={`/workspaces/${workspaceId}/settings/policies`} />}
       {error ? (
         <LoadError error={error} retry={refresh} />
       ) : loading && !total ? (
@@ -174,18 +176,31 @@ export default function OverviewPage() {
           {problems.length > 0 && (
             <Alert tone={problems.some((row) => row.health.level === "critical") ? "destructive" : "warning"}>
               <Alert.Icon />
-              <Alert.Title>{problems.length === 1 ? `${problems[0].name} needs attention` : `${problems.length} connections need attention`}</Alert.Title>
+              <Alert.Title>
+                {problems.length === 1
+                  ? `${problems[0].health.label}: ${problems[0].name}`
+                  : `${problems.length} connections need attention`}
+              </Alert.Title>
               <Alert.Description>
-                {problems.slice(0, 2).map((row) => `${row.name}: ${row.health.label.toLowerCase()}`).join(" · ")}
-                {problems.length > 2 ? ` · +${problems.length - 2} more` : ""}
+                {problems.length === 1
+                  ? connectionImpact(problems[0].health)
+                  : <>
+                    {problems.slice(0, 3).map((row) => `${row.name} (${row.health.label.toLowerCase()})`).join(", ")}
+                    {problems.length > 3 ? ` and ${problems.length - 3} more` : ""}
+                  </>}
               </Alert.Description>
-              <Alert.Actions><Button render={<Link href={connectionsHref} />} nativeButton={false} size="sm" variant="outline">Review connections</Button></Alert.Actions>
+              <Alert.Actions>
+                <Button render={<Link href={problems.length === 1 && problems[0].kind === "Cluster" ? clustersHref : connectionsHref} />} nativeButton={false} size="sm" variant="outline">
+                  {problems.length === 1 ? `Open ${problems[0].kind === "Cluster" ? "cluster" : "Git source"}` : "Review connections"}
+                </Button>
+              </Alert.Actions>
             </Alert>
           )}
 
           <SummaryKpis
             total={total}
             healthy={synced}
+            paused={paused}
             approvals={health.approvals.length}
             failedSyncs={failedSyncs}
             connections={{ total: rows.length, problems: problems.length, critical: problems.some((row) => row.health.level === "critical"), loaded: health.loaded }}
@@ -293,4 +308,11 @@ export default function OverviewPage() {
       )}
     </>
   )
+}
+
+/** What a broken connection means for delivery, in one sentence. */
+function connectionImpact(health: { detail: string; affectedApplications: { id: string }[] }) {
+  const count = health.affectedApplications.length
+  const detail = (health.detail.charAt(0).toUpperCase() + health.detail.slice(1)).replace(/\.?$/, ".")
+  return count ? `${detail} ${count === 1 ? "1 application" : `${count} applications`} can't sync until it's fixed.` : detail
 }

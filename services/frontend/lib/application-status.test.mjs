@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { needsAttention, isApplicationHealthy, applicationAttentionReason } from "./application-status.ts"
+import { needsAttention, isApplicationHealthy, applicationAttentionReason, isPaused } from "./application-status.ts"
 
 test("delivery summary categories never double-count synced but degraded applications", () => {
   const applications = [
@@ -23,6 +23,28 @@ test("paused reconciliation remains visible even with healthy runtime and synced
   assert.equal(isApplicationHealthy({ ...app, autoSyncPaused: false }), true)
 })
 
+test("a deliberately paused application is neither healthy nor on the attention list", () => {
+  const degraded = { pausedAt: "2026-12-14T10:00:00Z", health: "out_of_sync", healthCondition: { status: "Degraded" }, retryTerminalReason: "max_attempts" }
+  assert.equal(isPaused(degraded), true)
+  assert.equal(needsAttention(degraded), false)
+  assert.equal(isApplicationHealthy(degraded), false)
+  assert.equal(applicationAttentionReason(degraded), null)
+  const healthy = { pausedAt: "2026-12-14T10:00:00Z", health: "synced", healthCondition: { status: "Healthy" } }
+  assert.equal(isApplicationHealthy(healthy), false)
+})
+
+test("a paused cluster takes its applications out of the statistics too", () => {
+  const app = { clusterSyncPaused: true, clusterName: "prod-eu", health: "degraded", healthCondition: { status: "Degraded" } }
+  assert.equal(isPaused(app), true)
+  assert.equal(needsAttention(app), false)
+  assert.equal(isApplicationHealthy(app), false)
+})
+
+test("auto-sync pause is not a deliberate pause: JustCD also sets it after failures", () => {
+  const app = { autoSyncPaused: true, health: "degraded", healthCondition: { status: "Degraded" } }
+  assert.equal(isPaused(app), false)
+  assert.equal(needsAttention(app), true)
+})
 
 test("missing Git definitions need attention while workloads remain healthy", () => {
   const app = { configurationMissing: true, health: "synced", healthCondition: { status: "Healthy" } }

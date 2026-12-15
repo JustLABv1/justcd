@@ -123,6 +123,8 @@ spec:
               value: {{ .Values.backend.syncConcurrency | default 8 | quote }}
             - name: JUSTCD_GIT_CACHE_DIR
               value: {{ .Values.backend.gitCacheDir | default "" | quote }}
+            - name: JUSTCD_LOG_LEVEL
+              value: {{ .Values.backend.logLevel | default "info" | quote }}
             - name: JUSTCD_METRICS_ENABLED
               value: {{ .Values.backend.observability.metrics.enabled | quote }}
             - name: JUSTCD_OTEL_ENABLED

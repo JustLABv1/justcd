@@ -187,7 +187,7 @@ func (s *Server) newMCPServer(c store.MCPCredential, user store.User) *mcp.Serve
 	return server
 }
 func mcpApplication(app store.Application) map[string]any {
-	return map[string]any{"id": app.ID, "workspaceId": app.WorkspaceID, "name": app.Name, "health": app.Health, "revision": app.Revision, "lastSyncedRevision": app.LastSyncedRevision, "lastCheckedAt": app.LastCheckedAt, "syncPolicy": app.SyncPolicy, "autoSyncPaused": app.AutoSyncPaused, "decommissioning": app.Decommissioning, "configurationMissing": app.ConfigurationMissing}
+	return map[string]any{"id": app.ID, "workspaceId": app.WorkspaceID, "name": app.Name, "health": app.Health, "revision": app.Revision, "lastSyncedRevision": app.LastSyncedRevision, "lastCheckedAt": app.LastCheckedAt, "syncPolicy": app.SyncPolicy, "autoSyncPaused": app.AutoSyncPaused, "paused": app.PausedAt != nil, "clusterPaused": app.ClusterSyncPaused, "decommissioning": app.Decommissioning, "configurationMissing": app.ConfigurationMissing}
 }
 func (s *Server) callMCPTool(ctx context.Context, c store.MCPCredential, name string, in mcpInput) (any, error) {
 	denied := errors.New("resource unavailable or outside credential scope")

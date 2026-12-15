@@ -424,26 +424,10 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, providerID, subject, email,
 			user.DisplayName = displayName
 		}
 	}
-	var previousGrants []byte
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID).Scan(&previousGrants); err != nil {
-		return User{}, err
+	if groups == nil {
+		groups = []string{}
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID); err != nil {
-		return User{}, err
-	}
-	if len(groups) > 0 {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO oidc_membership_grants(provider_id,user_id,workspace_id,role)
-			SELECT provider_id,$2,workspace_id,CASE
-			WHEN BOOL_OR(role='owner') THEN 'owner'
-			WHEN BOOL_OR(role='deployer') THEN 'deployer'
-			ELSE 'viewer' END
-			FROM oidc_group_roles WHERE provider_id=$1 AND group_name=ANY($3) GROUP BY provider_id,workspace_id
-			ON CONFLICT(provider_id,user_id,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, user.ID, groups); err != nil {
-			return User{}, err
-		}
-	}
-	var currentGrants []byte
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, user.ID).Scan(&currentGrants); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE oidc_identities SET claim_values=$3 WHERE provider_id=$1 AND subject=$2`, providerID, subject, groups); err != nil {
 		return User{}, err
 	}
 	if created {
@@ -465,17 +449,146 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, providerID, subject, email,
 			return User{}, err
 		}
 	}
-	if string(previousGrants) != string(currentGrants) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(actor_id,action,resource_type,resource_id,details) VALUES($1,'user.oidc_access_updated','user',$1,jsonb_build_object('providerId',$2::text,'previousRoles',$3::jsonb,'roles',$4::jsonb))`, user.ID, providerID, string(previousGrants), string(currentGrants)); err != nil {
-			return User{}, err
-		}
+	if err := applyOIDCGrants(ctx, tx, providerID, user.ID, user.ID, groups); err != nil {
+		return User{}, err
 	}
 	return user, tx.Commit()
 }
 
-func (s *Store) AddOIDCGroupRole(ctx context.Context, providerID, groupName, workspaceID, role string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO oidc_group_roles(provider_id,group_name,workspace_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,group_name,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, groupName, workspaceID, role)
+// applyOIDCGrants replaces a user's workspace roles from one provider with
+// those its group mappings give for the presented claim values, the highest
+// role per workspace winning, and records any change.
+func applyOIDCGrants(ctx context.Context, tx *sql.Tx, providerID, userID, actorID string, groups []string) error {
+	var previous []byte
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID).Scan(&previous); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID); err != nil {
+		return err
+	}
+	if len(groups) > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO oidc_membership_grants(provider_id,user_id,workspace_id,role)
+			SELECT provider_id,$2,workspace_id,CASE
+			WHEN BOOL_OR(role='owner') THEN 'owner'
+			WHEN BOOL_OR(role='deployer') THEN 'deployer'
+			ELSE 'viewer' END
+			FROM oidc_group_roles WHERE provider_id=$1 AND group_name=ANY($3) GROUP BY provider_id,workspace_id
+			ON CONFLICT(provider_id,user_id,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, userID, groups); err != nil {
+			return err
+		}
+	}
+	var current []byte
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_object_agg(workspace_id,role),'{}'::jsonb) FROM oidc_membership_grants WHERE provider_id=$1 AND user_id=$2`, providerID, userID).Scan(&current); err != nil {
+		return err
+	}
+	if string(previous) == string(current) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit_events(actor_id,action,resource_type,resource_id,details) VALUES($1,'user.oidc_access_updated','user',$2,jsonb_build_object('providerId',$3::text,'previousRoles',$4::jsonb,'roles',$5::jsonb))`, actorID, userID, providerID, string(previous), string(current))
 	return err
+}
+
+// OIDCGroupRole grants a workspace role to everyone whose group or role claim
+// contains Group.
+type OIDCGroupRole struct {
+	Group         string `json:"group"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	Role          string `json:"role"`
+}
+
+// ErrOIDCGroupRoleNotFound reports a mapping that does not exist.
+var ErrOIDCGroupRoleNotFound = errors.New("group mapping not found")
+
+func (s *Store) ListOIDCGroupRoles(ctx context.Context, providerID string) ([]OIDCGroupRole, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT g.group_name,g.workspace_id,w.name,g.role FROM oidc_group_roles g JOIN workspaces w ON w.id=g.workspace_id WHERE g.provider_id=$1 ORDER BY g.group_name,w.name`, providerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]OIDCGroupRole, 0)
+	for rows.Next() {
+		var item OIDCGroupRole
+		if err := rows.Scan(&item.Group, &item.WorkspaceID, &item.WorkspaceName, &item.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// AddOIDCGroupRole saves a mapping and applies it at once to everyone whose
+// claim values from their last sign-in are known.
+func (s *Store) AddOIDCGroupRole(ctx context.Context, actorID, providerID, groupName, workspaceID, role string) error {
+	return s.changeOIDCGroupRoles(ctx, actorID, providerID, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO oidc_group_roles(provider_id,group_name,workspace_id,role) VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,group_name,workspace_id) DO UPDATE SET role=EXCLUDED.role`, providerID, groupName, workspaceID, role)
+		return err
+	})
+}
+
+// DeleteOIDCGroupRole removes a mapping and the access it gave.
+func (s *Store) DeleteOIDCGroupRole(ctx context.Context, actorID, providerID, groupName, workspaceID string) error {
+	return s.changeOIDCGroupRoles(ctx, actorID, providerID, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM oidc_group_roles WHERE provider_id=$1 AND group_name=$2 AND workspace_id=$3`, providerID, groupName, workspaceID)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return ErrOIDCGroupRoleNotFound
+		}
+		// Identities without known claim values cannot be recomputed; drop
+		// the role this mapping may have given them rather than leave it.
+		_, err = tx.ExecContext(ctx, `DELETE FROM oidc_membership_grants g USING oidc_identities i
+			WHERE g.provider_id=$1 AND g.workspace_id=$2 AND i.provider_id=g.provider_id AND i.user_id=g.user_id AND i.claim_values IS NULL`, providerID, workspaceID)
+		return err
+	})
+}
+
+func (s *Store) changeOIDCGroupRoles(ctx context.Context, actorID, providerID string, change func(*sql.Tx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// One change at a time per provider, so two edits cannot interleave grants.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM oidc_providers WHERE id=$1 FOR UPDATE`, providerID); err != nil {
+		return err
+	}
+	if err := change(tx); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT i.user_id,to_jsonb(i.claim_values)::text FROM oidc_identities i JOIN users u ON u.id=i.user_id
+		WHERE i.provider_id=$1 AND i.claim_values IS NOT NULL AND NOT u.disabled AND u.deleted_at IS NULL ORDER BY i.user_id`, providerID)
+	if err != nil {
+		return err
+	}
+	type identity struct {
+		userID string
+		values []string
+	}
+	var identities []identity
+	for rows.Next() {
+		var item identity
+		var values string
+		if err := rows.Scan(&item.userID, &values); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := json.Unmarshal([]byte(values), &item.values); err != nil {
+			rows.Close()
+			return err
+		}
+		identities = append(identities, item)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, item := range identities {
+		if err := applyOIDCGrants(ctx, tx, providerID, item.userID, actorID, item.values); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateUser(ctx context.Context, user User, passwordHash string) (User, error) {
@@ -1163,20 +1276,23 @@ func (s *Store) queryCredentials(ctx context.Context, query string, args ...any)
 }
 
 type Cluster struct {
-	ConnectionMode          string    `json:"connectionMode"`
-	ID                      string    `json:"id"`
-	WorkspaceID             *string   `json:"workspaceId,omitempty"`
-	Shared                  bool      `json:"shared,omitempty"`
-	OwnerWorkspaceName      string    `json:"ownerWorkspaceName,omitempty"`
-	Name                    string    `json:"name"`
-	APIServer               string    `json:"apiServer"`
-	CAData                  []byte    `json:"-"`
-	InsecureSkipVerify      bool      `json:"insecureSkipVerify"`
-	DefaultCredentialID     *string   `json:"defaultCredentialId,omitempty"`
-	ClusterScopeCredential  *string   `json:"clusterScopeCredentialId,omitempty"`
-	MaxConcurrentOperations int       `json:"maxConcurrentOperations"`
-	OperationsPerMinute     int       `json:"operationsPerMinute"`
-	CreatedAt               time.Time `json:"createdAt"`
+	ConnectionMode          string     `json:"connectionMode"`
+	ID                      string     `json:"id"`
+	WorkspaceID             *string    `json:"workspaceId,omitempty"`
+	Shared                  bool       `json:"shared,omitempty"`
+	OwnerWorkspaceName      string     `json:"ownerWorkspaceName,omitempty"`
+	Name                    string     `json:"name"`
+	APIServer               string     `json:"apiServer"`
+	CAData                  []byte     `json:"-"`
+	InsecureSkipVerify      bool       `json:"insecureSkipVerify"`
+	DefaultCredentialID     *string    `json:"defaultCredentialId,omitempty"`
+	ClusterScopeCredential  *string    `json:"clusterScopeCredentialId,omitempty"`
+	MaxConcurrentOperations int        `json:"maxConcurrentOperations"`
+	OperationsPerMinute     int        `json:"operationsPerMinute"`
+	SyncPausedAt            *time.Time `json:"syncPausedAt,omitempty"`
+	SyncPausedByName        string     `json:"syncPausedByName,omitempty"`
+	SyncPauseReason         string     `json:"syncPauseReason,omitempty"`
+	CreatedAt               time.Time  `json:"createdAt"`
 }
 
 func (s *Store) CreateCluster(ctx context.Context, c Cluster) error {
@@ -1243,11 +1359,11 @@ func (s *Store) SetWorkspaceClusterCredential(ctx context.Context, workspaceID, 
 }
 func (s *Store) ClusterByID(ctx context.Context, id string) (Cluster, error) {
 	var c Cluster
-	err := s.DB.QueryRowContext(ctx, `SELECT id,workspace_id,name,api_server,ca_data,insecure_skip_verify,default_credential_id,cluster_scope_credential_id,max_concurrent_operations,operations_per_minute,created_at,CASE WHEN EXISTS(SELECT 1 FROM cluster_agents a WHERE a.cluster_id=clusters.id) THEN 'agent' ELSE 'direct' END FROM clusters WHERE id=$1`, id).Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.APIServer, &c.CAData, &c.InsecureSkipVerify, &c.DefaultCredentialID, &c.ClusterScopeCredential, &c.MaxConcurrentOperations, &c.OperationsPerMinute, &c.CreatedAt, &c.ConnectionMode)
+	err := s.DB.QueryRowContext(ctx, `SELECT id,workspace_id,name,api_server,ca_data,insecure_skip_verify,default_credential_id,cluster_scope_credential_id,max_concurrent_operations,operations_per_minute,created_at,CASE WHEN EXISTS(SELECT 1 FROM cluster_agents a WHERE a.cluster_id=clusters.id) THEN 'agent' ELSE 'direct' END,sync_paused_at,COALESCE((SELECT COALESCE(NULLIF(u.display_name,''),u.email) FROM users u WHERE u.id=clusters.sync_paused_by),''),sync_pause_reason FROM clusters WHERE id=$1`, id).Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.APIServer, &c.CAData, &c.InsecureSkipVerify, &c.DefaultCredentialID, &c.ClusterScopeCredential, &c.MaxConcurrentOperations, &c.OperationsPerMinute, &c.CreatedAt, &c.ConnectionMode, &c.SyncPausedAt, &c.SyncPausedByName, &c.SyncPauseReason)
 	return c, err
 }
 func (s *Store) ListClusters(ctx context.Context, workspaceID string) ([]Cluster, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT c.id,c.workspace_id,c.name,c.api_server,c.insecure_skip_verify,c.default_credential_id,c.cluster_scope_credential_id,c.max_concurrent_operations,c.operations_per_minute,(c.workspace_id IS NOT NULL AND c.workspace_id<>$1),COALESCE(owner.name,''),c.created_at,CASE WHEN EXISTS(SELECT 1 FROM cluster_agents a WHERE a.cluster_id=c.id) THEN 'agent' ELSE 'direct' END
+	rows, err := s.DB.QueryContext(ctx, `SELECT c.id,c.workspace_id,c.name,c.api_server,c.insecure_skip_verify,c.default_credential_id,c.cluster_scope_credential_id,c.max_concurrent_operations,c.operations_per_minute,(c.workspace_id IS NOT NULL AND c.workspace_id<>$1),COALESCE(owner.name,''),c.created_at,CASE WHEN EXISTS(SELECT 1 FROM cluster_agents a WHERE a.cluster_id=c.id) THEN 'agent' ELSE 'direct' END,c.sync_paused_at,COALESCE((SELECT COALESCE(NULLIF(u.display_name,''),u.email) FROM users u WHERE u.id=c.sync_paused_by),''),c.sync_pause_reason
 		FROM clusters c LEFT JOIN workspaces owner ON owner.id=c.workspace_id WHERE c.workspace_id IS NULL OR c.workspace_id=$1 OR EXISTS (
 			SELECT 1 FROM workspace_cluster_shares sh WHERE sh.cluster_id=c.id AND sh.target_workspace_id=$1 AND sh.status='accepted'
 		) ORDER BY c.name`, workspaceID)
@@ -1258,7 +1374,7 @@ func (s *Store) ListClusters(ctx context.Context, workspaceID string) ([]Cluster
 	out := make([]Cluster, 0)
 	for rows.Next() {
 		var c Cluster
-		if err := rows.Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.APIServer, &c.InsecureSkipVerify, &c.DefaultCredentialID, &c.ClusterScopeCredential, &c.MaxConcurrentOperations, &c.OperationsPerMinute, &c.Shared, &c.OwnerWorkspaceName, &c.CreatedAt, &c.ConnectionMode); err != nil {
+		if err := rows.Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.APIServer, &c.InsecureSkipVerify, &c.DefaultCredentialID, &c.ClusterScopeCredential, &c.MaxConcurrentOperations, &c.OperationsPerMinute, &c.Shared, &c.OwnerWorkspaceName, &c.CreatedAt, &c.ConnectionMode, &c.SyncPausedAt, &c.SyncPausedByName, &c.SyncPauseReason); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -1475,61 +1591,69 @@ func (policy RetryPolicy) Validate() error {
 }
 
 type Application struct {
-	PublishingProfile              *PublishingProfileStatus           `json:"publishingProfile,omitempty"`
-	Labels                         map[string]string                  `json:"labels"`
-	RepositoryNotifications        *ApplicationNotificationPolicy     `json:"-"`
-	RepositoryDeploymentSchedule   schedule.Policy                    `json:"-"`
-	RepositoryEnvironment          ApplicationEnvironment             `json:"-"`
-	RepositoryHealthGate           *HealthGate                        `json:"-"`
-	BranchTest                     *BranchTest                        `json:"branchTest,omitempty"`
-	ClusterName                    string                             `json:"clusterName,omitempty"`
-	CreateNamespaces               bool                               `json:"createNamespaces"`
-	RepositoryPullRequests         *RepositoryPRConfig                `json:"-"`
-	RepositoryIgnoreRules          []core.IgnoreRule                  `json:"-"`
-	RepositoryIgnoreSelectors      []core.IgnoreSelector              `json:"-"`
-	HelmReleaseName                string                             `json:"helmReleaseName,omitempty"`
-	HelmChart                      *core.HelmChartSource              `json:"helmChart,omitempty"`
-	RepositoryConfigurationID      string                             `json:"repositoryConfigurationId,omitempty"`
-	ConfigurationPath              string                             `json:"configurationPath,omitempty"`
-	ConfigurationCommit            string                             `json:"configurationCommit,omitempty"`
-	ConfigurationHash              string                             `json:"-"`
-	ConfigurationMissing           bool                               `json:"configurationMissing"`
-	ID                             string                             `json:"id"`
-	WorkspaceID                    string                             `json:"workspaceId"`
-	Name                           string                             `json:"name"`
-	SourceID                       string                             `json:"sourceId"`
-	Revision                       string                             `json:"revision"`
-	ManifestPath                   string                             `json:"manifestPath"`
-	Renderer                       string                             `json:"renderer"`
-	KustomizeHelmEnabled           bool                               `json:"kustomizeHelmEnabled"`
-	KustomizeNamespaceOverride     bool                               `json:"kustomizeNamespaceOverride"`
-	HelmValuesFiles                []string                           `json:"helmValuesFiles"`
-	HelmValuesYAML                 string                             `json:"helmValuesYaml"`
-	ApplicationGroupID             string                             `json:"applicationGroupId,omitempty"`
-	TargetManifestPath             string                             `json:"targetManifestPath"`
-	NamespaceManifestPaths         map[string]string                  `json:"namespaceManifestPaths"`
-	TargetHelmValuesFiles          []string                           `json:"targetHelmValuesFiles"`
-	TargetHelmValuesYAML           string                             `json:"targetHelmValuesYaml"`
-	NamespaceHelmValues            map[string]core.HelmValuesOverride `json:"namespaceHelmValues"`
-	ClusterID                      string                             `json:"clusterId"`
-	Namespaces                     []NamespaceBinding                 `json:"namespaces"`
-	SyncPolicy                     string                             `json:"syncPolicy"`
-	PollSeconds                    int                                `json:"pollSeconds"`
-	LastCheckedAt                  *time.Time                         `json:"lastCheckedAt,omitempty"`
-	LastSyncedRevision             string                             `json:"lastSyncedRevision,omitempty"`
-	Health                         string                             `json:"health"`
-	StatusIssues                   []ApplicationStatusIssue           `json:"statusIssues"`
-	HealthCondition                apphealth.ApplicationCondition     `json:"healthCondition"`
-	Decommissioning                bool                               `json:"decommissioning"`
-	AutoSyncPaused                 bool                               `json:"autoSyncPaused"`
-	RollbackResumeAvailable        bool                               `json:"rollbackResumeAvailable"`
-	RollbackResumeRequiresRevision bool                               `json:"rollbackResumeRequiresRevision"`
-	RollbackResumeState            *ApplicationRollbackState          `json:"-"`
-	ApprovalPolicyOverride         *ApprovalPolicyOverride            `json:"approvalPolicyOverride,omitempty"`
-	OwnerIDs                       []string                           `json:"ownerIds"`
-	OwnersSource                   string                             `json:"ownersSource"`
-	OwnerProposalPending           bool                               `json:"ownerProposalPending"`
-	RepositoryApprovalPolicy       *RepositoryApprovalPolicy          `json:"repositoryApprovalPolicy,omitempty"`
+	PublishingProfile            *PublishingProfileStatus           `json:"publishingProfile,omitempty"`
+	Labels                       map[string]string                  `json:"labels"`
+	RepositoryNotifications      *ApplicationNotificationPolicy     `json:"-"`
+	RepositoryDeploymentSchedule schedule.Policy                    `json:"-"`
+	RepositoryEnvironment        ApplicationEnvironment             `json:"-"`
+	RepositoryHealthGate         *HealthGate                        `json:"-"`
+	BranchTest                   *BranchTest                        `json:"branchTest,omitempty"`
+	ClusterName                  string                             `json:"clusterName,omitempty"`
+	CreateNamespaces             bool                               `json:"createNamespaces"`
+	RepositoryPullRequests       *RepositoryPRConfig                `json:"-"`
+	RepositoryIgnoreRules        []core.IgnoreRule                  `json:"-"`
+	RepositoryIgnoreSelectors    []core.IgnoreSelector              `json:"-"`
+	HelmReleaseName              string                             `json:"helmReleaseName,omitempty"`
+	HelmChart                    *core.HelmChartSource              `json:"helmChart,omitempty"`
+	RepositoryConfigurationID    string                             `json:"repositoryConfigurationId,omitempty"`
+	ConfigurationPath            string                             `json:"configurationPath,omitempty"`
+	ConfigurationCommit          string                             `json:"configurationCommit,omitempty"`
+	ConfigurationHash            string                             `json:"-"`
+	ConfigurationMissing         bool                               `json:"configurationMissing"`
+	ID                           string                             `json:"id"`
+	WorkspaceID                  string                             `json:"workspaceId"`
+	Name                         string                             `json:"name"`
+	SourceID                     string                             `json:"sourceId"`
+	Revision                     string                             `json:"revision"`
+	ManifestPath                 string                             `json:"manifestPath"`
+	Renderer                     string                             `json:"renderer"`
+	KustomizeHelmEnabled         bool                               `json:"kustomizeHelmEnabled"`
+	KustomizeNamespaceOverride   bool                               `json:"kustomizeNamespaceOverride"`
+	HelmValuesFiles              []string                           `json:"helmValuesFiles"`
+	HelmValuesYAML               string                             `json:"helmValuesYaml"`
+	ApplicationGroupID           string                             `json:"applicationGroupId,omitempty"`
+	TargetManifestPath           string                             `json:"targetManifestPath"`
+	NamespaceManifestPaths       map[string]string                  `json:"namespaceManifestPaths"`
+	TargetHelmValuesFiles        []string                           `json:"targetHelmValuesFiles"`
+	TargetHelmValuesYAML         string                             `json:"targetHelmValuesYaml"`
+	NamespaceHelmValues          map[string]core.HelmValuesOverride `json:"namespaceHelmValues"`
+	ClusterID                    string                             `json:"clusterId"`
+	Namespaces                   []NamespaceBinding                 `json:"namespaces"`
+	SyncPolicy                   string                             `json:"syncPolicy"`
+	PollSeconds                  int                                `json:"pollSeconds"`
+	LastCheckedAt                *time.Time                         `json:"lastCheckedAt,omitempty"`
+	LastSyncedRevision           string                             `json:"lastSyncedRevision,omitempty"`
+	Health                       string                             `json:"health"`
+	StatusIssues                 []ApplicationStatusIssue           `json:"statusIssues"`
+	HealthCondition              apphealth.ApplicationCondition     `json:"healthCondition"`
+	Decommissioning              bool                               `json:"decommissioning"`
+	AutoSyncPaused               bool                               `json:"autoSyncPaused"`
+	// ClusterSyncPaused reports a pause of the whole target cluster. It holds
+	// deployments without changing the application's own AutoSyncPaused state.
+	ClusterSyncPaused bool `json:"clusterSyncPaused,omitempty"`
+	// PausedAt is set while a person has paused the application: deployments are
+	// held and it is left out of health statistics. AutoSyncPaused is separate.
+	PausedAt                       *time.Time                `json:"pausedAt,omitempty"`
+	PausedByName                   string                    `json:"pausedByName,omitempty"`
+	PauseReason                    string                    `json:"pauseReason,omitempty"`
+	RollbackResumeAvailable        bool                      `json:"rollbackResumeAvailable"`
+	RollbackResumeRequiresRevision bool                      `json:"rollbackResumeRequiresRevision"`
+	RollbackResumeState            *ApplicationRollbackState `json:"-"`
+	ApprovalPolicyOverride         *ApprovalPolicyOverride   `json:"approvalPolicyOverride,omitempty"`
+	OwnerIDs                       []string                  `json:"ownerIds"`
+	OwnersSource                   string                    `json:"ownersSource"`
+	OwnerProposalPending           bool                      `json:"ownerProposalPending"`
+	RepositoryApprovalPolicy       *RepositoryApprovalPolicy `json:"repositoryApprovalPolicy,omitempty"`
 	// RepositoryOwners holds the owner references from justcd.yaml during
 	// repository discovery; nil means the definition does not manage owners.
 	RepositoryOwners    *RepositoryOwners `json:"-"`
@@ -1676,7 +1800,7 @@ func scanHelmChart(raw []byte) (*core.HelmChartSource, error) {
 func scanApplication(row interface{ Scan(...any) error }) (Application, error) {
 	var a Application
 	var namespaces, helmValuesFiles, namespaceManifestPaths, targetValuesFiles, namespaceValues, rawApprovalOverride, rawRollbackState, rawStatusIssues, rawHealthResources, rawHealthWarnings, rawBranchTest, rawLabels, rawHelmChart, rawOwnerIDs, rawRepositoryApprovals []byte
-	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.SourceID, &a.Revision, &a.ManifestPath, &a.Renderer, &a.KustomizeHelmEnabled, &a.KustomizeNamespaceOverride, &helmValuesFiles, &a.HelmValuesYAML, &a.ApplicationGroupID, &a.TargetManifestPath, &namespaceManifestPaths, &targetValuesFiles, &a.TargetHelmValuesYAML, &namespaceValues, &a.ClusterID, &namespaces, &a.SyncPolicy, &a.PollSeconds, &a.LastCheckedAt, &a.LastSyncedRevision, &a.Health, &rawStatusIssues, &a.Decommissioning, &rawApprovalOverride, &a.AutoSyncPaused, &rawRollbackState, &a.RollbackResumeRequiresRevision, &a.CreatedAt, &a.RetryPolicy.Enabled, &a.RetryPolicy.MaxAttempts, &a.RetryPolicy.InitialDelaySeconds, &a.RetryPolicy.MaxDelaySeconds, &a.RetryPolicy.JitterPercent, &a.RetryAttemptCount, &a.RetryNextAt, &a.RetryTerminalReason, &a.RetryLastErrorCode, &a.HealthCondition.Status, &a.HealthCondition.Reason, &a.HealthCondition.Message, &a.HealthCondition.LastTransitionTime, &a.HealthCondition.ObservedAt, &rawHealthResources, &rawHealthWarnings, &a.RepositoryConfigurationID, &a.ConfigurationPath, &a.ConfigurationCommit, &a.ConfigurationHash, &a.ConfigurationMissing, &a.HelmReleaseName, &a.CreateNamespaces, &a.ClusterName, &rawBranchTest, &rawLabels, &rawHelmChart, &rawOwnerIDs, &a.OwnersSource, &a.OwnerProposalPending, &rawRepositoryApprovals)
+	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.SourceID, &a.Revision, &a.ManifestPath, &a.Renderer, &a.KustomizeHelmEnabled, &a.KustomizeNamespaceOverride, &helmValuesFiles, &a.HelmValuesYAML, &a.ApplicationGroupID, &a.TargetManifestPath, &namespaceManifestPaths, &targetValuesFiles, &a.TargetHelmValuesYAML, &namespaceValues, &a.ClusterID, &namespaces, &a.SyncPolicy, &a.PollSeconds, &a.LastCheckedAt, &a.LastSyncedRevision, &a.Health, &rawStatusIssues, &a.Decommissioning, &rawApprovalOverride, &a.AutoSyncPaused, &rawRollbackState, &a.RollbackResumeRequiresRevision, &a.CreatedAt, &a.RetryPolicy.Enabled, &a.RetryPolicy.MaxAttempts, &a.RetryPolicy.InitialDelaySeconds, &a.RetryPolicy.MaxDelaySeconds, &a.RetryPolicy.JitterPercent, &a.RetryAttemptCount, &a.RetryNextAt, &a.RetryTerminalReason, &a.RetryLastErrorCode, &a.HealthCondition.Status, &a.HealthCondition.Reason, &a.HealthCondition.Message, &a.HealthCondition.LastTransitionTime, &a.HealthCondition.ObservedAt, &rawHealthResources, &rawHealthWarnings, &a.RepositoryConfigurationID, &a.ConfigurationPath, &a.ConfigurationCommit, &a.ConfigurationHash, &a.ConfigurationMissing, &a.HelmReleaseName, &a.CreateNamespaces, &a.ClusterName, &a.ClusterSyncPaused, &a.PausedAt, &a.PausedByName, &a.PauseReason, &rawBranchTest, &rawLabels, &rawHelmChart, &rawOwnerIDs, &a.OwnersSource, &a.OwnerProposalPending, &rawRepositoryApprovals)
 	if err == nil {
 		err = json.Unmarshal(rawStatusIssues, &a.StatusIssues)
 	}
@@ -1763,7 +1887,7 @@ func scanApplication(row interface{ Scan(...any) error }) (Application, error) {
 	return a, err
 }
 
-const applicationColumns = `id,workspace_id,name,source_id,revision,manifest_path,renderer,kustomize_helm_enabled,kustomize_namespace_override,helm_values_files,helm_values_yaml,COALESCE(application_group_id,''),target_manifest_path,namespace_manifest_paths,target_helm_values_files,target_helm_values_yaml,namespace_helm_values,cluster_id,namespaces,sync_policy,poll_seconds,last_checked_at,COALESCE(last_synced_revision,''),health,status_issues,decommissioning,approval_policy_override,auto_sync_paused,rollback_resume_state,rollback_resume_requires_revision,created_at,retry_enabled,retry_max_attempts,retry_initial_delay_seconds,retry_max_delay_seconds,retry_jitter_percent,retry_attempt_count,retry_next_at,retry_terminal_reason,retry_last_error_code,health_condition_status,health_condition_reason,health_condition_message,health_condition_last_transition_at,health_condition_observed_at,health_condition_resources,health_condition_warnings,COALESCE(repository_configuration_id,''),configuration_path,configuration_commit,configuration_hash,configuration_missing,helm_release_name,create_namespaces,COALESCE((SELECT c.name FROM clusters c WHERE c.id=cluster_id),''),branch_test,labels,helm_chart,` + applicationOwnerColumns
+const applicationColumns = `id,workspace_id,name,source_id,revision,manifest_path,renderer,kustomize_helm_enabled,kustomize_namespace_override,helm_values_files,helm_values_yaml,COALESCE(application_group_id,''),target_manifest_path,namespace_manifest_paths,target_helm_values_files,target_helm_values_yaml,namespace_helm_values,cluster_id,namespaces,sync_policy,poll_seconds,last_checked_at,COALESCE(last_synced_revision,''),health,status_issues,decommissioning,approval_policy_override,auto_sync_paused,rollback_resume_state,rollback_resume_requires_revision,created_at,retry_enabled,retry_max_attempts,retry_initial_delay_seconds,retry_max_delay_seconds,retry_jitter_percent,retry_attempt_count,retry_next_at,retry_terminal_reason,retry_last_error_code,health_condition_status,health_condition_reason,health_condition_message,health_condition_last_transition_at,health_condition_observed_at,health_condition_resources,health_condition_warnings,COALESCE(repository_configuration_id,''),configuration_path,configuration_commit,configuration_hash,configuration_missing,helm_release_name,create_namespaces,COALESCE((SELECT c.name FROM clusters c WHERE c.id=cluster_id),''),COALESCE((SELECT c.sync_paused_at IS NOT NULL FROM clusters c WHERE c.id=cluster_id),FALSE),paused_at,COALESCE((SELECT COALESCE(NULLIF(u.display_name,''),u.email) FROM users u WHERE u.id=paused_by),''),pause_reason,branch_test,labels,helm_chart,` + applicationOwnerColumns
 
 func (s *Store) ApplicationByID(ctx context.Context, id string) (Application, error) {
 	return scanApplication(s.DB.QueryRowContext(ctx, `SELECT `+applicationColumns+` FROM applications WHERE id=$1`, id))
@@ -2166,6 +2290,8 @@ func (s *Store) DueApplications(ctx context.Context, limit int) ([]Application, 
 		FROM applications a
 		WHERE NOT a.decommissioning
 		  AND NOT a.auto_sync_paused
+		  AND a.paused_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM clusters pc WHERE pc.id=a.cluster_id AND pc.sync_paused_at IS NOT NULL)
 		  AND NOT a.configuration_missing
 		  AND a.retry_terminal_reason IN ('','plan_check_failed')
 		  AND (
@@ -3693,7 +3819,20 @@ func (s *Store) ClaimQueuedOperation(ctx context.Context, lease time.Duration) (
 	if err := json.Unmarshal(rawWaiting, &operation.WaitingReasons); err != nil {
 		return Operation{}, false, err
 	}
-	if operation.ScheduleOverrideReason == "" {
+	if operation.ScheduleOverrideReason != "" {
+		// An emergency override bypasses windows and freezes, never a pause.
+		hold, err := pauseHold(ctx, tx, operation.ApplicationID)
+		if err != nil {
+			return Operation{}, false, err
+		}
+		if hold != "" {
+			reasons, _ := json.Marshal([]string{hold})
+			if _, err := tx.ExecContext(ctx, `UPDATE operations SET schedule_deferred=TRUE,message='Waiting for pause to end',waiting_reasons=$2,next_allowed_at=NULL,schedule_check_at=NOW()+INTERVAL '30 seconds' WHERE id=$1`, operation.ID, reasons); err != nil {
+				return Operation{}, false, err
+			}
+			return Operation{}, false, tx.Commit()
+		}
+	} else {
 		decision, err := applicationSchedule(ctx, tx, operation.ApplicationID, time.Now())
 		if err != nil {
 			return Operation{}, false, err

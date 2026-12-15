@@ -275,6 +275,11 @@ func (s *Store) ApplyRepositoryApplications(ctx context.Context, repository Repo
 		if err := reconcileRepositoryPR(ctx, tx, missing); err != nil {
 			return err
 		}
+		// A sync held by a pause or a freeze must not block the removal forever:
+		// the removal makes its plan stale anyway.
+		if err := cancelScheduledForConfiguration(ctx, tx, id); err != nil {
+			return err
+		}
 		var active bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE application_id=$1 AND status IN ('queued','running'))`, id).Scan(&active); err != nil {
 			return err

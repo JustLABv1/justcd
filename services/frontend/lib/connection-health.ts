@@ -80,7 +80,7 @@ export function gitSourceHealth(source: GitSource, apps: Application[]): Connect
 
 /** An application is stalled when its checks stopped well beyond its polling interval. */
 export function isCheckStalled(app: Application, now = Date.now()) {
-  if (app.decommissioning || app.autoSyncPaused) return false
+  if (app.decommissioning || app.autoSyncPaused || app.clusterSyncPaused || app.pausedAt) return false
   const grace = Math.max((app.pollSeconds || 60) * 3, 180) * 1000
   const last = Date.parse(app.lastCheckedAt || "") || Date.parse(app.createdAt) || 0
   return now - last > grace

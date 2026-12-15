@@ -158,6 +158,10 @@ backend:
     secretKey: ca.crt
   service:
     port: 8080
+  # debug, info, warn or error. At info, routine requests (UI polling, the
+  # cluster agent protocol, health probes) are not logged; changes, client
+  # errors, slow requests and server errors are. debug logs every request.
+  logLevel: info
   observability:
     metrics:
       enabled: false

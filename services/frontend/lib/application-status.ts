@@ -11,7 +11,23 @@ function observationStale(app: Application) {
   return Boolean(at && runtimeFreshness(at, Date.now()).stale)
 }
 
+/**
+ * Deliberately paused by a person: the application itself, or its whole cluster.
+ * A paused application is neither healthy nor a problem; statistics leave it out.
+ * autoSyncPaused is not a pause in this sense: JustCD also sets it after failures.
+ */
+export function isPaused(app: Pick<Application, "pausedAt" | "clusterSyncPaused">) {
+  return Boolean(app.pausedAt || app.clusterSyncPaused)
+}
+
+/** Why the application is paused, in a few words. */
+export function pauseLabel(app: Pick<Application, "pausedAt" | "clusterSyncPaused" | "clusterName">) {
+  if (app.pausedAt) return "Paused"
+  return app.clusterSyncPaused ? `Paused with cluster ${app.clusterName || ""}`.trim() : null
+}
+
 export function needsAttention(app: Application) {
+  if (isPaused(app)) return false
   return Boolean(app.configurationMissing) || observationStale(app) || app.autoSyncPaused || reconciliationStalled(app) || [
     "out_of_sync",
     "deletion_pending",
@@ -29,11 +45,12 @@ export function needsAttention(app: Application) {
 }
 
 export function isApplicationHealthy(app: Application) {
-  return !app.configurationMissing && !observationStale(app) && !app.autoSyncPaused && !reconciliationStalled(app) && app.health === "synced" && app.healthCondition?.status === "Healthy"
+  return !app.configurationMissing && !isPaused(app) && !observationStale(app) && !app.autoSyncPaused && !reconciliationStalled(app) && app.health === "synced" && app.healthCondition?.status === "Healthy"
 }
 
 
 export function applicationAttentionReason(app: Application): string | null {
+  if (isPaused(app)) return null
   if (app.configurationMissing) return app.health === "decommissioned" ? "Removed from Git · decommissioned" : "Removed from Git · deletion review required"
   if (app.autoSyncPaused) return "Reconciliation paused"
   if (app.retryTerminalReason) return "Auto-sync stopped · retries exhausted"
@@ -85,6 +102,7 @@ export function deriveApplicationStatus(
     blocked && "Sync blocked",
     reliable && observed && runtimeStatus !== "Unknown" && `Runtime ${runtimeStatus.toLowerCase()}`,
     !reliable && !blocked && "Runtime not observed",
+    isPaused(application) && pauseLabel(application),
     paused && "Auto-sync paused",
     !paused && application.retryTerminalReason && "Auto-sync stopped",
     !paused && !application.retryTerminalReason && application.retryNextAt && "Sync retrying",

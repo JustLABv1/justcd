@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { ProfileVersionBadge } from "@/components/applications/profile-version-notice"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { FilterHorizontalIcon, SlidersHorizontalIcon, StarIcon, Tag01Icon, ViewIcon as SavedViewIcon, Tick02Icon, Add01Icon } from "@hugeicons/core-free-icons"
+import { FilterHorizontalIcon, SlidersHorizontalIcon, StarIcon, Tag01Icon, ViewIcon as SavedViewIcon, Tick02Icon, Add01Icon, PauseIcon } from "@hugeicons/core-free-icons"
 import { ApplicationLabelsDialog } from "@/components/application-labels-dialog"
 import { ConnectionDialog } from "@/components/connection-dialog"
 import { DialogCancel, DialogFooter } from "@/components/app-dialog"
@@ -24,7 +24,7 @@ import { Sheet } from "@/components/panelui/sheet"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { PanelSelect } from "@/components/applications/panel-wizard"
 import { applicationCardStatus, badgeLabel, type CardStatus } from "@/lib/application-card-status"
-import { attentionTab, tabActionLabel } from "@/lib/application-status"
+import { attentionTab, isPaused, tabActionLabel } from "@/lib/application-status"
 import type { ApplicationSyncActivity } from "@/lib/sync-history"
 import { Filters } from "@/components/reui/filters/filters"
 import { createFilterQuery } from "@/components/reui/filters/filters-query"
@@ -95,7 +95,7 @@ function FavoriteButton({ name, favorite, busy, onClick }: { name: string; favor
 
 const checkSources = (app: WorkspaceApplication) => app.statusIssues.map((issue) => issue.source === "git" ? "Git" : issue.source === "cluster" ? "Cluster" : issue.source).join(" + ")
 
-const classify = (app: WorkspaceApplication): StatusBucket => needsAttention(app) ? "attention" : isApplicationHealthy(app) ? "synced" : "other"
+const classify = (app: WorkspaceApplication): StatusBucket => isPaused(app) && !app.configurationMissing && app.health !== "deletion_pending" ? "paused" : needsAttention(app) ? "attention" : isApplicationHealthy(app) ? "synced" : "other"
 const levelRank: Record<HealthLevel, number> = { critical: 0, warning: 1, unknown: 2, healthy: 3 }
 // Publishing metadata has dedicated profile badges; keep raw IDs out of summaries.
 function summaryLabels(app: WorkspaceApplication) {
@@ -111,7 +111,7 @@ function Dot({ level }: { level: HealthLevel }) {
   return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${tone[level].dot}`} />
 }
 
-const badgeVariant = { success: "success", destructive: "destructive", warning: "warning", neutral: "secondary" } as const
+const badgeVariant = { success: "success", destructive: "destructive", warning: "warning", neutral: "secondary", paused: "info" } as const
 const runDot: Record<string, string> = { succeeded: "bg-success", failed: "bg-destructive", cancelled: "bg-warning", running: "bg-info", queued: "bg-info" }
 
 /** The latest runs as dots, oldest on the left, so a flapping application is visible at a glance. */
@@ -177,7 +177,7 @@ export function ApplicationCard({
       {labels.length > 0 && <div aria-label="Application labels" className="mt-2 flex flex-wrap gap-1">{labels.map(([key, value]) => <Badge key={key} variant="outline" size="sm" className="max-w-full truncate" title={`${key}=${value}`}>{key}{value && <>: {value}</>}</Badge>)}</div>}
       {reason && (
         <p className="mt-2.5 flex items-start gap-2 text-sm" title={app.statusIssues?.map((issue) => issue.summary).join("\n") || reason}>
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${status.signal === "destructive" ? "text-destructive" : status.signal === "warning" ? "text-warning" : "text-muted-foreground"}`} />
+          <HugeiconsIcon icon={status.primary.tone === "paused" ? PauseIcon : Alert02Icon} strokeWidth={2} aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${status.signal === "destructive" ? "text-destructive" : status.signal === "warning" ? "text-warning" : "text-muted-foreground"}`} />
           <span className="line-clamp-2 min-w-0">{reason}{!blockedBy && app.statusIssues?.length > 0 && <> · <span className="text-muted-foreground">{checkSources(app)} check failed</span></>}</span>
         </p>
       )}
@@ -189,11 +189,11 @@ export function ApplicationCard({
             <span className="truncate" title={activity.deployedAt ? new Date(activity.deployedAt).toLocaleString() : undefined}>{activity.deployedAt ? `Deployed ${ago(activity.deployedAt, now)}` : "Never deployed"}</span>
           </div>}
           <p className="truncate" title={`${app.revision} · ${app.manifestPath || "."} · ${app.syncPolicy}`}>
-            <span className="font-mono">{revision}</span> · {rendererLabel[app.renderer]} · {app.autoSyncPaused ? "paused" : app.syncPolicy}
+            <span className="font-mono">{revision}</span> · {rendererLabel[app.renderer]} · {app.pausedAt ? "paused" : app.clusterSyncPaused ? "cluster paused" : app.autoSyncPaused ? "auto-sync paused" : app.syncPolicy}
           </p>
           <p className={stalled ? "font-medium text-warning-foreground dark:text-warning" : ""} title={app.lastCheckedAt ? new Date(app.lastCheckedAt).toLocaleString() : undefined}>
             {/* Paused applications are not polled, so an old check is expected; the paused badge carries the signal. */}
-            {stalled ? "Checks stalled · last " : app.autoSyncPaused && !app.decommissioning ? "Not checked while paused · last " : "Checked "}{ago(app.lastCheckedAt, now)}
+            {stalled ? "Checks stalled · last " : (app.autoSyncPaused || isPaused(app)) && !app.decommissioning ? "Not checked while paused · last " : "Checked "}{ago(app.lastCheckedAt, now)}
           </p>
         </div>
         {/* Blocked by its cluster, the fix is not on this application: the outage alert above the groups links to it once. */}
@@ -204,15 +204,20 @@ export function ApplicationCard({
 }
 
 /** Down, waiting for a person, or to check: one word per application, shared by the chips and the group headers. */
-function statusKind(app: WorkspaceApplication, status: CardStatus): "down" | "waiting" | "check" | "synced" | "other" {
+function statusKind(app: WorkspaceApplication, status: CardStatus): "down" | "waiting" | "check" | "synced" | "paused" | "other" {
   if (status.needsDecision) return "waiting"
+  if (isPaused(app)) return "paused"
   if (status.edge === "destructive") return "down"
   if (needsAttention(app)) return "check"
   return isApplicationHealthy(app) ? "synced" : "other"
 }
 
-function GroupHeader({ label, bucket, mode, health, open, statusOf, sharedCause }: {
+type ClusterPause = { reason?: string; by?: string }
+
+function GroupHeader({ label, bucket, mode, health, pause, open, statusOf, sharedCause }: {
   label: string; bucket: ApplicationBucket<WorkspaceApplication>; mode: GroupMode; health?: ConnectionHealth
+  /** Set when the group is a paused cluster. */
+  pause?: ClusterPause
   /** Omit for a group that cannot collapse. */
   open?: boolean
   statusOf: (app: WorkspaceApplication) => CardStatus
@@ -221,7 +226,7 @@ function GroupHeader({ label, bucket, mode, health, open, statusOf, sharedCause 
 }) {
   const apps = bucket.applications
   // Down, waiting for a person, or to check: the same words and colours as the cards inside.
-  const counts = { synced: 0, down: 0, waiting: 0, check: 0, other: 0 }
+  const counts = { synced: 0, down: 0, waiting: 0, check: 0, paused: 0, other: 0 }
   for (const app of apps) counts[statusKind(app, statusOf(app))]++
   const worst = counts.down ? "destructive" : counts.waiting || counts.check ? "warning" : null
   // Only a cluster has a health of its own; otherwise the group takes its worst application's colour.
@@ -230,28 +235,33 @@ function GroupHeader({ label, bucket, mode, health, open, statusOf, sharedCause 
     counts.down && <span key="down" className="text-destructive">{counts.down} down</span>,
     counts.waiting && <span key="waiting" className="text-warning-foreground dark:text-warning">{counts.waiting} waiting for review</span>,
     counts.check && <span key="check" className="text-warning-foreground dark:text-warning">{counts.check} to check</span>,
+    counts.paused && <span key="paused" className="text-muted-foreground">{counts.paused} paused</span>,
   ].filter(Boolean)
   return (
     <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-left">
-      <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-lg ${tone[level].bg} ${tone[level].text}`}>
-        <WorkspaceIcon name={mode === "cluster" ? "server" : mode === "namespace" ? "folder" : "app"} className="size-4" />
+      <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-lg ${pause && level !== "critical" ? "bg-info/10 text-info" : `${tone[level].bg} ${tone[level].text}`}`}>
+        {pause && level !== "critical" ? <HugeiconsIcon icon={PauseIcon} strokeWidth={2} className="size-4" /> : <WorkspaceIcon name={mode === "cluster" ? "server" : mode === "namespace" ? "folder" : "app"} className="size-4" />}
       </span>
       <span className="min-w-0 flex-1 basis-56">
         <span className="flex flex-wrap items-center gap-x-2">
           <span className="break-words text-sm font-semibold">{label}</span>
-          {health && <span className={`text-xs font-medium ${tone[health.level].text}`}><span className="sr-only">{health.level}: </span>{health.label}</span>}
+          {pause && <Badge variant="info" size="sm" dot>Deployments paused</Badge>}
+          {/* A healthy connection says nothing new next to the pause; a problem still does. */}
+          {health && !(pause && health.level === "healthy") && <span className={`text-xs font-medium ${tone[health.level].text}`}><span className="sr-only">{health.level}: </span>{health.label}</span>}
         </span>
         {/* A cluster that is down is explained by the alert above the groups. */}
         {health && health.level !== "healthy" && health.level !== "critical" ? (
           <span className="mt-0.5 block text-xs text-muted-foreground">
             {health.detail}{health.affectedApplications.length > 0 && ` ${health.affectedApplications.length} application${health.affectedApplications.length === 1 ? "" : "s"} affected.`}
           </span>
+        ) : pause ? (
+          <span className="mt-0.5 block text-xs text-muted-foreground">{pause.reason ? `${pause.reason}${pause.by ? ` · paused by ${pause.by}` : ""}` : pause.by ? `Paused by ${pause.by}` : "Syncs wait until the cluster is resumed."}</span>
         ) : sharedCause ? <span className="mt-0.5 block text-xs text-muted-foreground">{sharedCause}</span> : null}
       </span>
       {/* On a phone the counts take their own line, aligned under the title rather than under the icon. */}
       <span className="flex w-full shrink-0 items-center gap-3 pl-11 sm:w-auto sm:pl-0">
-        <span role="img" aria-label={`${counts.synced} healthy, ${counts.down} down, ${counts.waiting} waiting for review, ${counts.check} to check, ${counts.other} other`} className="flex h-1.5 w-24 gap-px overflow-hidden rounded-full bg-foreground/10">
-          {([["bg-success", counts.synced], ["bg-destructive", counts.down], ["bg-warning", counts.waiting + counts.check], ["bg-muted-foreground/40", counts.other]] as const).map(([color, n]) => n > 0 && <span key={color} className={color} style={{ width: `${(n / apps.length) * 100}%` }} />)}
+        <span role="img" aria-label={`${counts.synced} healthy, ${counts.down} down, ${counts.waiting} waiting for review, ${counts.check} to check, ${counts.paused} paused, ${counts.other} other`} className="flex h-1.5 w-24 gap-px overflow-hidden rounded-full bg-foreground/10">
+          {([["bg-success", counts.synced], ["bg-destructive", counts.down], ["bg-warning", counts.waiting + counts.check], ["bg-info/70", counts.paused], ["bg-muted-foreground/40", counts.other]] as const).map(([color, n]) => n > 0 && <span key={color} className={color} style={{ width: `${(n / apps.length) * 100}%` }} />)}
         </span>
         <span className="text-xs tabular-nums text-muted-foreground">{apps.length} app{apps.length === 1 ? "" : "s"}{summary.length > 0 && <> · {summary.flatMap((part, index) => index ? [", ", part] : [part])}</>}</span>
       </span>
@@ -393,7 +403,7 @@ export function ApplicationCollection({
   const available = useMemo(() => applications.filter((app) => !removedIds.includes(app.id)), [applications, removedIds])
 
   const clusters = useMemo(() => {
-    const byId = new Map<string, { id: string; name: string; health: ConnectionHealth; count: number }>()
+    const byId = new Map<string, { id: string; name: string; health: ConnectionHealth; count: number; pause?: ClusterPause }>()
     for (const app of available) {
       if (byId.has(app.clusterId)) continue
       const status = clusterStatuses[app.clusterId]
@@ -403,6 +413,8 @@ export function ApplicationCollection({
         name: status?.cluster.name ?? app.clusterName ?? app.clusterId,
         health: clusterHealth(cluster, status?.agent, available.filter((item) => item.clusterId === app.clusterId), now),
         count: available.filter((item) => item.clusterId === app.clusterId).length,
+        // The cluster list knows who paused it and why; the applications only know that it is paused.
+        pause: status?.cluster.syncPausedAt || app.clusterSyncPaused ? { reason: status?.cluster.syncPauseReason, by: status?.cluster.syncPausedByName } : undefined,
       })
     }
     return byId
@@ -427,7 +439,7 @@ export function ApplicationCollection({
     favorites: available.filter(app => favoriteIds.includes(app.id)).length,
     attention: available.filter(needsAttention).length,
     synced: available.filter(isApplicationHealthy).length,
-    paused: available.filter((app) => app.autoSyncPaused).length,
+    paused: available.filter((app) => kinds.get(app.id) === "paused").length,
     other: available.filter((app) => kinds.get(app.id) === "other").length,
   }
   const visible = available
@@ -437,7 +449,7 @@ export function ApplicationCollection({
         (filter === "attention" ? needsAttention(app)
           : filter === "down" || filter === "waiting" || filter === "check" ? kinds.get(app.id) === filter
           : filter === "synced" ? isApplicationHealthy(app)
-          : filter === "paused" ? app.autoSyncPaused
+          : filter === "paused" ? kinds.get(app.id) === "paused"
           : kinds.get(app.id) === "other")
       return (
         matchesStatus &&
@@ -466,8 +478,10 @@ export function ApplicationCollection({
 
   const canManageApp = (app: WorkspaceApplication) => workspaceRole === "owner" || Boolean(workspaces?.some((workspace) => workspace.id === app.workspaceId && workspace.role === "owner"))
   const filtering = Boolean(query.trim() || clusterFilter || activeConditions > 0 || filter !== "all" || favoritesOnly)
+  // A paused cluster, or the paused status group, starts collapsed: nothing in it is meant to change.
+  // A filter (for example "Paused") still opens it.
   const defaultOpen = (bucket: ApplicationBucket<WorkspaceApplication>) =>
-    groupBy === "none" || filtering || buckets.length === 1 || (groupBy === "status" ? bucket.key !== "synced" : bucket.applications.some(needsAttention) || (clusters.get(bucket.key)?.health.level ?? "healthy") !== "healthy")
+    groupBy === "none" || filtering || (groupBy === "cluster" && clusters.get(bucket.key)?.pause ? false : groupBy === "status" && bucket.key === "paused" ? false : buckets.length === 1 || (groupBy === "status" ? bucket.key !== "synced" : bucket.applications.some(needsAttention) || (clusters.get(bucket.key)?.health.level ?? "healthy") !== "healthy"))
   const resetFilters = () => { setQuery(""); setFilter("all"); setClusterFilter(""); setFilterQuery(createFilterQuery()); setFavoritesOnly(false) }
 
   const viewMenu = <ActionMenu
@@ -540,7 +554,7 @@ export function ApplicationCollection({
       id: "checked", title: "Checked", size: 110,
       cell: (app) => <span className={`text-xs ${isCheckStalled(app, now) ? "font-medium text-warning-foreground dark:text-warning" : "text-muted-foreground"}`} title={app.lastCheckedAt ? new Date(app.lastCheckedAt).toLocaleString() : undefined}>{ago(app.lastCheckedAt, now)}</span>,
     },
-    { id: "policy", title: "Sync policy", size: 110, cell: (app) => <span className="text-xs">{app.autoSyncPaused ? "paused" : app.syncPolicy}</span> },
+    { id: "policy", title: "Sync policy", size: 110, cell: (app) => <span className="text-xs">{app.pausedAt ? "paused" : app.clusterSyncPaused ? "cluster paused" : app.autoSyncPaused ? "auto-sync paused" : app.syncPolicy}</span> },
     { id: "actions", title: "", size: 64, cell: (app) => <ApplicationActions app={app} canManage={canManageApp(app)} onDeleted={handleDeleted} onEditLabels={editLabelsFor(app)} /> },
   ]
 
@@ -551,6 +565,8 @@ export function ApplicationCollection({
   // Only what is checked and still on screen: a filter change never acts on rows the reader cannot see.
   const selectedApps = view === "list" ? visible.filter((app) => selectedIds.has(app.id)) : []
   const bulk = {
+    hold: selectedApps.filter((app) => canManageApp(app) && !app.pausedAt && !app.decommissioning),
+    release: selectedApps.filter((app) => canManageApp(app) && Boolean(app.pausedAt)),
     pause: selectedApps.filter((app) => canManageApp(app) && !app.autoSyncPaused && !app.decommissioning),
     // A rollback pin that needs a revision to resume is a decision per application, made on its own page.
     resume: selectedApps.filter((app) => canManageApp(app) && app.autoSyncPaused && !app.decommissioning && !app.rollbackResumeRequiresRevision),
@@ -576,8 +592,15 @@ export function ApplicationCollection({
         <span className="me-1 text-sm font-medium tabular-nums">{selectedApps.length} selected</span>
         <Button size="sm" variant="outline" disabled={!bulk.plan.length || Boolean(bulkBusy)} loading={bulkBusy === "plan"} onClick={() => void runBulk("plan", bulk.plan, async (app) => { await apiPost(`${appPath(app)}/plans`) }, "Plan refresh started for")}>Refresh plans</Button>
         <Button size="sm" variant="outline" disabled={!bulk.label.length || Boolean(bulkBusy)} loading={bulkBusy === "label"} onClick={() => { setBulkLabel({ key: "", value: "" }); setBulkLabelOpen(true) }}>Add label</Button>
-        <ActionMenu label="Auto-sync" size="sm" items={[
-          { label: `Pause auto-sync (${bulk.pause.length})`, disabled: !bulk.pause.length || Boolean(bulkBusy), onSelect: () => void runBulk("pause", bulk.pause, (app) => apiPost<WorkspaceApplication>(`${appPath(app)}/pause`).then((updated) => ({ ...app, ...updated })), "Auto-sync paused for") },
+        <ActionMenu label="Pause" size="sm" items={[
+          { label: `Pause applications (${bulk.hold.length})`, disabled: !bulk.hold.length || Boolean(bulkBusy), confirm: {
+            title: `Pause ${bulk.hold.length} application${bulk.hold.length === 1 ? "" : "s"}?`,
+            description: "Deployments to them are held, including emergency overrides, until they are resumed. Running syncs finish. Paused applications are left out of health statistics.",
+            confirmLabel: "Pause",
+            onConfirm: () => runBulk("hold", bulk.hold, (app) => api<WorkspaceApplication>(`${appPath(app)}/pause-state`, { method: "PUT", body: JSON.stringify({ paused: true, reason: "" }) }).then((updated) => ({ ...app, ...updated })), "Paused"),
+          } },
+          { label: `Resume applications (${bulk.release.length})`, disabled: !bulk.release.length || Boolean(bulkBusy), onSelect: () => void runBulk("release", bulk.release, (app) => api<WorkspaceApplication>(`${appPath(app)}/pause-state`, { method: "PUT", body: JSON.stringify({ paused: false }) }).then((updated) => ({ ...app, ...updated, pausedAt: undefined, pausedByName: undefined, pauseReason: undefined })), "Resumed") },
+          { separatorBefore: true, label: `Pause auto-sync (${bulk.pause.length})`, disabled: !bulk.pause.length || Boolean(bulkBusy), onSelect: () => void runBulk("pause", bulk.pause, (app) => apiPost<WorkspaceApplication>(`${appPath(app)}/pause`).then((updated) => ({ ...app, ...updated })), "Auto-sync paused for") },
           { label: `Resume auto-sync (${bulk.resume.length})`, disabled: !bulk.resume.length || Boolean(bulkBusy), confirm: {
             title: `Resume auto-sync for ${bulk.resume.length} application${bulk.resume.length === 1 ? "" : "s"}?`,
             description: "JustCD will reconcile them with Git again. Manual changes made while they were paused may be overwritten.",
@@ -617,7 +640,7 @@ export function ApplicationCollection({
     // Every group is a tray, one group or ten: the page keeps one shape whatever the data.
     const open = openGroups[bucket.key] ?? defaultOpen(bucket)
     return (
-      <CollapsibleGroup key={bucket.key} open={open} onOpenChange={(next) => setOpenGroups((current) => ({ ...current, [bucket.key]: next }))} header={<GroupHeader label={bucket.label} bucket={bucket} mode={groupBy} health={health} open={open} statusOf={statusOf} sharedCause={sharedCause} />}>
+      <CollapsibleGroup key={bucket.key} open={open} onOpenChange={(next) => setOpenGroups((current) => ({ ...current, [bucket.key]: next }))} header={<GroupHeader label={bucket.label} bucket={bucket} mode={groupBy} health={health} pause={groupBy === "cluster" ? clusters.get(bucket.key)?.pause : undefined} open={open} statusOf={statusOf} sharedCause={sharedCause} />}>
         {body}
       </CollapsibleGroup>
     )

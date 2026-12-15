@@ -27,6 +27,15 @@ export function useWorkspace({ includeAllApplications = false }: { includeAllApp
     const controller = new AbortController()
     async function load() {
       try {
+        const loadApplications = (id: string) =>
+          api<ListResponse<Application>>(
+            `/api/v1/applications?workspaceId=${encodeURIComponent(id)}`,
+            { signal: controller.signal }
+          ).then((response) => response.items)
+        // The selected workspace is known up front, so its applications load
+        // alongside the workspace list instead of waiting for it.
+        const early = !includeAllApplications && workspaceId ? loadApplications(workspaceId) : null
+        early?.catch(() => {})
         const result = await api<ListResponse<Workspace>>("/api/v1/workspaces", {
           signal: controller.signal,
         })
@@ -35,11 +44,8 @@ export function useWorkspace({ includeAllApplications = false }: { includeAllApp
           : result.items.filter((workspace) => workspace.id === workspaceId)
         const grouped = await Promise.all(
           selected.map(async (workspace) => {
-            const response = await api<ListResponse<Application>>(
-              `/api/v1/applications?workspaceId=${encodeURIComponent(workspace.id)}`,
-              { signal: controller.signal }
-            )
-            return response.items.map((app) => ({
+            const items = early && workspace.id === workspaceId ? await early : await loadApplications(workspace.id)
+            return items.map((app) => ({
               ...app,
               workspaceName: workspace.name,
             }))

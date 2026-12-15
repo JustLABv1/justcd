@@ -68,6 +68,26 @@ test("an application blocked by its cluster is still shown as down", () => {
   assert.equal(status.edge, "destructive")
 })
 
+test("a paused application shows the pause, not its problems", () => {
+  const status = applicationCardStatus({ health: "degraded", healthCondition: { status: "Missing" }, statusIssues: [{ source: "cluster", summary: "Pod crash", observedAt: "" }], decommissioning: false, pausedAt: "2026-12-14T10:00:00Z", pauseReason: "Load test", retryTerminalReason: "max_attempts" })
+  assert.equal(status.primary.key, "paused")
+  assert.equal(status.primary.tone, "paused")
+  assert.equal(badgeLabel(status.primary), "Paused")
+  assert.ok(status.others.every((item) => item.tone === "neutral"))
+  assert.equal(status.edge, null)
+  assert.equal(status.signal, "neutral")
+  assert.equal(status.reason, "Load test")
+})
+
+test("a paused cluster labels its applications and keeps a deletion review visible", () => {
+  const paused = applicationCardStatus({ health: "degraded", healthCondition: { status: "Degraded" }, statusIssues: [], decommissioning: false, clusterSyncPaused: true, clusterName: "Prod EU" })
+  assert.equal(badgeLabel(paused.primary), "Paused with cluster Prod EU")
+  assert.equal(paused.reason, null)
+  const review = applicationCardStatus({ health: "deletion_pending", healthCondition: { status: "Healthy" }, statusIssues: [], decommissioning: false, configurationMissing: true, pausedAt: "2026-12-14T10:00:00Z" })
+  assert.equal(review.needsDecision, true)
+  assert.equal(review.edge, "warning")
+})
+
 test("blocked applications keep the states that are their own", () => {
   const paused = applicationCardStatus({ health: "synced", healthCondition: { status: "Healthy" }, statusIssues: [], decommissioning: false, autoSyncPaused: true }, { blocked: true })
   assert.equal(paused.badges.find((item) => item.key === "paused").tone, "warning")

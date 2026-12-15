@@ -117,10 +117,7 @@ func HTTPMiddleware(next http.Handler, logger *slog.Logger, metrics *Metrics) ht
 			if request.Pattern != "" {
 				logRoute = request.Pattern
 			}
-			level := slog.LevelInfo
-			if status.status >= http.StatusInternalServerError {
-				level = slog.LevelError
-			}
+			level := RequestLogLevel(r.Method, r.URL.Path, status.status, elapsed)
 			attrs := []any{"method", boundedMethod(r.Method), "route", logRoute, "status", status.status, "duration_ms", elapsed.Milliseconds()}
 			if status.errorCode != "" {
 				attrs = append(attrs, "error_code", status.errorCode, "error_category", status.errorCategory)
@@ -128,6 +125,46 @@ func HTTPMiddleware(next http.Handler, logger *slog.Logger, metrics *Metrics) ht
 			logger.Log(ctx, level, "HTTP request completed", attrs...)
 		}
 	})
+}
+
+// SlowRequest is how long a request may take before it is logged at Info even
+// when it is routine.
+const SlowRequest = time.Second
+
+// RequestLogLevel keeps the request log readable. Routine traffic (reads the
+// UI polls every few seconds, the cluster agent protocol, health probes) logs
+// at Debug; changes people make, client errors and slow requests at Info;
+// server errors at Error. Metrics count every request either way.
+func RequestLogLevel(method, path string, status int, elapsed time.Duration) slog.Level {
+	agent := strings.HasPrefix(path, "/api/v1/agents/")
+	switch {
+	case status >= http.StatusInternalServerError:
+		return slog.LevelError
+	case status >= http.StatusBadRequest:
+		return slog.LevelInfo
+	// Agents long-poll for tasks, so a slow answer there is normal.
+	case elapsed >= SlowRequest && !(agent && method == http.MethodGet):
+		return slog.LevelInfo
+	case agent || path == "/healthz" || method == http.MethodGet || method == http.MethodHead:
+		return slog.LevelDebug
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// ParseLogLevel reads JUSTCD_LOG_LEVEL; empty means info.
+func ParseLogLevel(value string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "debug":
+		return slog.LevelDebug, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return slog.LevelInfo, errors.New("JUSTCD_LOG_LEVEL must be debug, info, warn or error")
 }
 
 func RouteLabel(path string) string {

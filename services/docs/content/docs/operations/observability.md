@@ -51,6 +51,22 @@ Structured JSON logs include `request_id`, `trace_id`, and `span_id` when
 available. Apply logs include the application, plan, and operation IDs. A
 request ID is returned as `X-Request-ID` for support correlation.
 
+`JUSTCD_LOG_LEVEL` (chart value `backend.logLevel`) sets the log level:
+`debug`, `info` (default), `warn` or `error`. Every request is logged as
+`HTTP request completed`, at a level that depends on what it was:
+
+| Request | Level |
+| --- | --- |
+| Server error (5xx) | `error` |
+| Client error (4xx), or slower than one second | `info` |
+| Change made through the API (POST, PUT, PATCH, DELETE) | `info` |
+| Read (GET), health probe, or cluster agent protocol | `debug` |
+
+The interface polls and each cluster agent fetches tasks and returns results
+continuously, so `debug` produces several log lines per second. An agent's
+task poll waits for work by design and is not counted as slow. Metrics count
+every request at any log level.
+
 Telemetry deliberately excludes request paths with identifiers, request or
 response bodies, headers, SQL statements, SQL parameters, database connection
 details, Kubernetes manifests, Secret data, credential values, and error

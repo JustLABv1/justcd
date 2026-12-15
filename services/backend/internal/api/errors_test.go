@@ -262,7 +262,7 @@ func TestRequestLoggingIncludesSafeErrorClassification(t *testing.T) {
 	for _, status := range []int{200, 400, 500, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var output bytes.Buffer
-			logger := slog.New(observability.NewLogHandler(slog.NewJSONHandler(&output, nil)))
+			logger := slog.New(observability.NewLogHandler(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET /api/v1/clusters/{clusterID}/tests", func(w http.ResponseWriter, r *http.Request) {
 				if status == 200 {
@@ -281,8 +281,11 @@ func TestRequestLoggingIncludesSafeErrorClassification(t *testing.T) {
 			if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
 				t.Fatal(err)
 			}
+			// A successful read is routine and logs at debug.
 			level := "INFO"
-			if status >= 500 {
+			if status == 200 {
+				level = "DEBUG"
+			} else if status >= 500 {
 				level = "ERROR"
 			}
 			if entry["level"] != level || entry["route"] != "GET /api/v1/clusters/{clusterID}/tests" || entry["status"] != float64(status) || entry["request_id"] != response.Header().Get("X-Request-ID") {

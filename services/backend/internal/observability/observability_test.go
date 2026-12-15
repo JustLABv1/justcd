@@ -162,3 +162,41 @@ func TestLogHandlerRetainsSQLStateWithoutDatabaseDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestLogLevel(t *testing.T) {
+	fast, slow := 20*time.Millisecond, 2*time.Second
+	cases := []struct {
+		name, method, path string
+		status             int
+		elapsed            time.Duration
+		want               slog.Level
+	}{
+		{"UI poll", "GET", "/api/v1/applications", 200, fast, slog.LevelDebug},
+		{"health probe", "GET", "/healthz", 200, fast, slog.LevelDebug},
+		{"agent long poll", "GET", "/api/v1/agents/tasks", 200, 25 * time.Second, slog.LevelDebug},
+		{"agent result", "POST", "/api/v1/agents/tasks/abc/result", 204, fast, slog.LevelDebug},
+		{"agent heartbeat", "POST", "/api/v1/agents/heartbeat", 204, fast, slog.LevelDebug},
+		{"user change", "POST", "/api/v1/applications/abc/sync", 202, fast, slog.LevelInfo},
+		{"slow read", "GET", "/api/v1/applications", 200, slow, slog.LevelInfo},
+		{"slow agent result", "POST", "/api/v1/agents/tasks/abc/result", 204, slow, slog.LevelInfo},
+		{"client error", "GET", "/api/v1/applications/x", 404, fast, slog.LevelInfo},
+		{"agent rejected", "GET", "/api/v1/agents/tasks", 401, fast, slog.LevelInfo},
+		{"server error", "GET", "/api/v1/applications", 500, fast, slog.LevelError},
+	}
+	for _, c := range cases {
+		if got := RequestLogLevel(c.method, c.path, c.status, c.elapsed); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestParseLogLevel(t *testing.T) {
+	for value, want := range map[string]slog.Level{"": slog.LevelInfo, "info": slog.LevelInfo, "DEBUG": slog.LevelDebug, " warn ": slog.LevelWarn, "warning": slog.LevelWarn, "error": slog.LevelError} {
+		if got, err := ParseLogLevel(value); err != nil || got != want {
+			t.Errorf("%q: got %v %v", value, got, err)
+		}
+	}
+	if _, err := ParseLogLevel("verbose"); err == nil {
+		t.Error("unknown level must be rejected")
+	}
+}

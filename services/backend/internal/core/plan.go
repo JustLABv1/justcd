@@ -529,24 +529,34 @@ func ApprovalRoleAllows(plan Plan, role, userID string) bool {
 	return false
 }
 
+// ValidateChanges checks deployment blockers independently of who approves.
+func (plan Plan) ValidateChanges() error {
+	if err := plan.PolicyEvaluation.Authorize(); err != nil {
+		return err
+	}
+	for _, change := range plan.Changes {
+		if change.ValidationBlocked != "" {
+			return errors.New(change.ValidationBlocked)
+		}
+		if change.RecreationBlocked != "" {
+			return errors.New(change.RecreationBlocked)
+		}
+		if change.RecreationRequired && change.Recreation == nil {
+			return errors.New("StatefulSet update requires an explicitly reviewed recreation policy or exclusion")
+		}
+	}
+	return nil
+}
+
 // AuthorizeApplyMany rejects plans whose exact change set lacks the required
 // number of distinct, current approvals.
 func AuthorizeApplyMany(plan Plan, approvals []DeletionApproval, now time.Time) error {
-	if err := plan.PolicyEvaluation.Authorize(); err != nil {
+	if err := plan.ValidateChanges(); err != nil {
 		return err
 	}
 	var deletes []Change
 	var privileged []Change
 	for _, change := range plan.Changes {
-		if change.ValidationBlocked != "" {
-			return errors.New(change.ValidationBlocked)
-		}
-		if change.RecreationRequired && change.Recreation == nil {
-			return errors.New("StatefulSet update requires an explicitly reviewed recreation policy or exclusion")
-		}
-		if change.RecreationBlocked != "" {
-			return errors.New(change.RecreationBlocked)
-		}
 		if change.Kind == Delete {
 			deletes = append(deletes, change)
 		}

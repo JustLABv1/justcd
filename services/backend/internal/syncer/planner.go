@@ -204,6 +204,7 @@ func (e *OwnershipConflicts) Unwrap() error {
 }
 
 type planInput struct {
+	ReadOnlyPreview    bool
 	Application        store.Application
 	Cluster            store.Cluster
 	Bindings           []core.Binding
@@ -579,6 +580,7 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	if err != nil {
 		return core.Plan{}, nil, planInput{}, &planStageError{stage: "cluster", err: err}
 	}
+	input.ReadOnlyPreview = preview
 	input.IgnoreRules = rules
 	input.IgnoreSelectors = selectors
 	input.Selection = selection
@@ -1264,6 +1266,10 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.snapshotManagedResources(ctx, input, desired, managed)
+}
+
+func (s *Service) snapshotManagedResources(ctx context.Context, input planInput, desired []core.Resource, managed []store.ManagedResource) ([]core.Resource, map[string][]string, error) {
 	identities := map[string]core.Identity{}
 	desiredIndex := map[string]int{}
 	managedByKey := map[string]store.ManagedResource{}
@@ -1315,17 +1321,25 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 	liveByKey := map[string]core.Resource{}
 	changedIgnoredFields := map[string][]string{}
 	conflicts := make([]*OwnershipConflict, 0)
+	recordAbsent := func(identity core.Identity) error {
+		input.Live.setAbsent(identity.Key())
+		if _, tracked := managedByKey[identity.Key()]; !tracked {
+			return nil
+		}
+		delete(managedByKey, identity.Key())
+		// Absence can be temporary between the DELETE and CREATE of a replacement.
+		if input.ReadOnlyPreview {
+			return nil
+		}
+		return s.Store.DeleteManagedResource(ctx, input.Application.ID, identity)
+	}
 	for _, key := range keys {
 		identity := identities[key]
 		if identity.Namespace != "" && input.MissingNamespaces[identity.Namespace] {
 			// A missing namespace contains no live workloads. Match the normal
 			// NotFound bookkeeping without issuing a potentially forbidden read.
-			input.Live.setAbsent(identity.Key())
-			if _, tracked := managedByKey[identity.Key()]; tracked {
-				if err := s.Store.DeleteManagedResource(ctx, input.Application.ID, identity); err != nil {
-					return nil, nil, err
-				}
-				delete(managedByKey, identity.Key())
+			if err := recordAbsent(identity); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}
@@ -1358,12 +1372,8 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 			object, err = resourceInterface.Get(ctx, identity.Name, v1.GetOptions{})
 		}
 		if apierrors.IsNotFound(err) {
-			input.Live.setAbsent(identity.Key())
-			if _, tracked := managedByKey[identity.Key()]; tracked {
-				if err := s.Store.DeleteManagedResource(ctx, input.Application.ID, identity); err != nil {
-					return nil, nil, err
-				}
-				delete(managedByKey, identity.Key())
+			if err := recordAbsent(identity); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}

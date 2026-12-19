@@ -404,3 +404,57 @@ func TestInvalidUpdateRemainsReviewableButCannotApply(t *testing.T) {
 		t.Fatal("invalid update authorized")
 	}
 }
+
+func TestRecreationAlwaysRechecksLiveDependencies(t *testing.T) {
+	_, _, change := recreationFixture(t)
+	record := store.PlanRecord{RecheckBasis: "unchanged", Plan: core.Plan{Selection: core.PlanSelection{Recreations: []core.RecreationSelection{{Identity: change.Identity, PropagationPolicy: "Orphan"}}}}}
+	_, _, err := (&Service{}).fastRecheck(context.Background(), store.Application{}, record)
+	var full errFullRecheck
+	if !errors.As(err, &full) || !strings.Contains(full.reason, "dependency") {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryDistinguishesReplacedAndTerminatingClaims(t *testing.T) {
+	live, _, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{Dependencies: []core.RecreationDependency{{Kind: "PersistentVolumeClaim", Name: "a", UID: "old"}, {Kind: "PersistentVolumeClaim", Name: "b", UID: "old"}}}
+	a, b := dependent("PersistentVolumeClaim", "a", "new"), dependent("PersistentVolumeClaim", "b", "old")
+	now := metav1.Now()
+	b.SetDeletionTimestamp(&now)
+	report, err := inspectRecreation(context.Background(), recreationClient(live, a, b), change)
+	if err != nil || len(report) != 3 || !strings.Contains(report[1], "replaced") || !strings.Contains(report[2], "terminating") {
+		t.Fatalf("%v %v", report, err)
+	}
+}
+
+func TestPreviewSnapshotDuringStatefulSetReplacement(t *testing.T) {
+	live, desired, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{PropagationPolicy: "Foreground"}
+	client := recreationClient(live)
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Group: "apps", Version: "v1"}})
+	mapper.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "StatefulSet"}, meta.RESTScopeNamespace)
+	clients := &kube.Clients{Dynamic: client, Mapper: mapper}
+	input := planInput{ReadOnlyPreview: true, Application: store.Application{ID: "app", ClusterID: "cluster"}, Cluster: store.Cluster{ID: "cluster"}, Mapper: clients, NamespaceClients: map[string]*kube.Clients{"team": clients}, Live: newLiveObjects()}
+	checked := false
+	ctx := context.WithValue(context.Background(), resourceStageKey{}, func(stage string, _ bool) error {
+		if stage != "recreating_statefulset" {
+			return nil
+		}
+		checked = true
+		// A nil store catches any attempted persistent inventory cleanup.
+		tracked := []store.ManagedResource{{Identity: change.Identity, UID: change.LiveUID, Manifest: change.Before}}
+		want := []core.Resource{{Identity: change.Identity, Manifest: change.After}}
+		got, _, err := (&Service{}).snapshotManagedResources(context.Background(), input, want, tracked)
+		if err != nil {
+			return err
+		}
+		if _, absent, _ := input.Live.lookup(change.Identity.Key()); !absent || len(got) != 0 {
+			t.Fatal("preview did not observe the temporary gap")
+		}
+		return nil
+	})
+	rc := client.Resource(stsGVR).Namespace("team")
+	if _, err := replaceStatefulSet(ctx, client, rc, live, desired, change, "app", nil); err != nil || !checked {
+		t.Fatalf("checked=%v err=%v", checked, err)
+	}
+}

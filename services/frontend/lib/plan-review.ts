@@ -1,5 +1,13 @@
 import type { Change, Plan, PlanRecord } from "./types.ts"
 
+/** Display only. The saved plan lifecycle still controls selection and approval. */
+export function planDisplayStatus(record: PlanRecord, now: number, pending = false): string {
+  const status = planReviewStatus(record, now)
+  if (status === "preview" && !pending) return "stale"
+  if (status === "current" && record.plan.changes.some(change => change.validationBlocked)) return "validation failed"
+  return status
+}
+
 /** Stored plan status does not change when its review deadline passes. */
 export function planReviewStatus(
   record: Pick<PlanRecord, "status" | "expiresAt">,

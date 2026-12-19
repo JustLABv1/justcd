@@ -262,15 +262,9 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "plan has changed; review it again before approving")
 		return
 	}
-	for _, change := range record.Plan.Changes {
-		if change.ValidationBlocked != "" {
-			writeError(w, http.StatusConflict, change.ValidationBlocked)
-			return
-		}
-		if change.RecreationRequired && (change.Recreation == nil || change.RecreationBlocked != "") {
-			writeError(w, http.StatusConflict, "select a safe StatefulSet recreation policy or exclude the update before approving")
-			return
-		}
+	if err := record.Plan.ValidateChanges(); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
 	}
 	required := core.RequiredApprovalCount(record.Plan)
 	if required == 0 {

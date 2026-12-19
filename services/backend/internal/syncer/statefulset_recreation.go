@@ -528,6 +528,16 @@ func inspectRecreation(ctx context.Context, client dynamic.Interface, change cor
 		case len(obj.GetOwnerReferences()) > 0:
 			state = "verify claim owner references"
 		}
+		if dep.Kind == "PersistentVolumeClaim" {
+			switch state {
+			case "missing":
+				state += " — stop and verify backups before provisioning a new claim"
+			case "terminating":
+				state += " — check retention and storage recovery immediately"
+			case "replaced":
+				state += " — verify the bound volume and its data before restoring workloads"
+			}
+		}
 		report = append(report, dep.Kind+" "+dep.Name+" — "+state)
 	}
 	return report, nil

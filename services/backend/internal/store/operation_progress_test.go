@@ -159,3 +159,20 @@ func TestStopPreservesPartialApplyDetails(t *testing.T) {
 		t.Fatalf("incorrect completion counts: %+v", decoded)
 	}
 }
+
+func TestInterruptedRecreationRecovery(t *testing.T) {
+	for _, stage := range []string{"deleting_statefulset", "waiting_statefulset_dependents", "recreating_statefulset", "waiting_statefulset_adoption", "recording", "applying"} {
+		r := ResourceProgress{Identity: core.Identity{Kind: "StatefulSet"}, Action: "recreate", Status: "running", Stage: stage}
+		op := Operation{Status: "failed", ErrorCode: "operation.interrupted", Progress: OperationProgress{Resources: []ResourceProgress{r, r, r, r}}}
+		op.Progress.Resources[1].Status = "queued"
+		op.Progress.Resources[2].Status = "succeeded"
+		op.Progress.Resources[3].Action = "update"
+		op.NormalizeProgress()
+		op.NormalizeProgress()
+		for i, item := range op.Progress.Resources {
+			if (item.ReasonCode == "statefulset_recreation_incomplete") != (i == 0) {
+				t.Fatalf("%s: %+v", stage, item)
+			}
+		}
+	}
+}

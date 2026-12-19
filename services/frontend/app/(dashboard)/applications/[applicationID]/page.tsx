@@ -826,7 +826,7 @@ export default function ApplicationDetailPage() {
   // ("Check for changes"), or a current plan with changes waiting for review. Up to date, there is none;
   // checking again then lives in the ⋯ menu with everything else.
   const refreshIsNextStep = (!latestPlan || appStatus?.plan.state === "stale" || appStatus?.plan.state === "expired") && plansError == null
-  const refreshLabel = hasPendingOperation && !deletionPlan ? "Preview changes" : latestPlan || plansError != null ? "Check for changes" : "Create plan"
+  const refreshLabel = hasPendingOperation && !deletionPlan ? "Preview changes" : activePlan?.status === "preview" || latestPlan || plansError != null ? "Check for changes" : "Create plan"
   const reviewIsNextStep = !refreshIsNextStep && appStatus?.plan.state === "current" && (appStatus.pendingChanges ?? 0) > 0 && activeTab !== "changes"
   const runtimeIssue = appStatus ? runtimeProblem(appStatus) : false
   const refreshButton = <Button loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>
@@ -939,7 +939,7 @@ export default function ApplicationDetailPage() {
             requiredApprovals={requiredApprovals} approvedApprovals={approvedApprovals} approvalsComplete={approvalsComplete} approverRoles={displayedApproverRoles} approverMembers={displayedApproverMembers} approverOwners={displayedApproverOwners} approvalSummary={currentApprovalSummary} approvalError={approvalError && approvalError.planId === activePlanId ? approvalError.cause : null}
             autoApplyAfterApproval={(application.syncPolicy === "auto-safe" || application.syncPolicy === "auto") && !application.autoSyncPaused && !application.decommissioning && !activePlan?.plan.rollback && !activePlan?.plan.decommission}
             approvalComment={approvalComment} onApprovalCommentChange={setApprovalComment} onApprove={approvePlan} onApply={() => void applyPlan()} onCreatePlan={() => void createPlan()}
-            refresh={canDeploy || canApprove ? { label: refreshLabel, primary: refreshIsNextStep, disabled: createPlanDisabled, disabledReason: refreshReason } : undefined}
+            refresh={canDeploy || canApprove ? { label: refreshLabel, primary: refreshIsNextStep || (activePlan?.status === "preview" && !hasPendingOperation), disabled: createPlanDisabled, disabledReason: refreshReason } : undefined}
             operationDetails={visibleOperation && visibleOperation.planId === activePlan?.id ? operationBar(false) : undefined}
             approvalPending={backgroundTasks.tasks.some((task) => task.kind === "approval" && taskPending(task))}
             planTask={backgroundTasks.tasks.find((task) => task.kind === "plan")}

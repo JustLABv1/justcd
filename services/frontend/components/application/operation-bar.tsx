@@ -40,14 +40,15 @@ export type RollbackRequest = {
 
 function RecreationRecovery({ operationId }: { operationId: string }) {
   const [loading, setLoading] = useState(false)
-  const [report, setReport] = useState<string[]>([])
+  const [report, setReport] = useState<{ lines: string[]; checkedAt: Date } | null>(null)
   const [error, setError] = useState("")
   async function inspect() {
     setLoading(true)
-    setReport([])
+    setReport(null)
     setError("")
     try {
-      setReport(await api<string[]>(`/api/v1/operations/${encodeURIComponent(operationId)}/recovery`))
+      const lines = await api<string[]>(`/api/v1/operations/${encodeURIComponent(operationId)}/recovery`)
+      setReport({ lines, checkedAt: new Date() })
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -58,7 +59,10 @@ function RecreationRecovery({ operationId }: { operationId: string }) {
     <p>Deletion may have started. Inspect the controller and reviewed dependents before creating a fresh plan or restoring the pre-sync checkpoint. A checkpoint cannot restore volume data.</p>
     <Button size="sm" variant="outline" loading={loading} disabled={loading} onClick={() => void inspect()}>Inspect StatefulSet recovery</Button>
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    <div role="status">{report.length > 0 && <ul className="max-h-60 space-y-1 overflow-auto break-words">{report.map(line => <li key={line}>{line}</li>)}</ul>}</div>
+    <div role="status">{report && <>
+      <p className="text-muted-foreground">Inspection completed <time dateTime={report.checkedAt.toISOString()}>{report.checkedAt.toLocaleString()}</time></p>
+      <ul className="max-h-60 space-y-1 overflow-auto break-words">{report.lines.map(line => <li key={line}>{line}</li>)}</ul>
+    </>}</div>
   </div>
 }
 

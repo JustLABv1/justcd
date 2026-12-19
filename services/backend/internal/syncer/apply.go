@@ -65,16 +65,8 @@ func (s *Service) ApplyWithApprovals(ctx context.Context, planID, actorID string
 	if err := s.Store.CheckPlanGuardrails(ctx, record.ID); err != nil {
 		return store.Operation{}, err
 	}
-	for _, change := range record.Plan.Changes {
-		if change.ValidationBlocked != "" {
-			return store.Operation{}, errors.New(change.ValidationBlocked)
-		}
-		if change.RecreationRequired && change.Recreation == nil {
-			return store.Operation{}, errors.New("select a StatefulSet recreation policy or exclude the update before applying")
-		}
-		if change.RecreationBlocked != "" {
-			return store.Operation{}, errors.New(change.RecreationBlocked)
-		}
+	if err := record.Plan.ValidateChanges(); err != nil {
+		return store.Operation{}, err
 	}
 	required := core.RequiredApprovalCount(record.Plan)
 	if required > 0 {
@@ -458,7 +450,8 @@ func (s *Service) executeQueuedOperation(ctx context.Context, operation store.Op
 					r.MutationApplied = r.MutationApplied || applied
 				}
 			}
-			if !applied && time.Since(lastProgressWrite) < progressWriteInterval {
+			// Persist intent before DELETE, even if the worker dies before the response.
+			if !applied && stage != "deleting_statefulset" && time.Since(lastProgressWrite) < progressWriteInterval {
 				return nil
 			}
 			return writeProgress()

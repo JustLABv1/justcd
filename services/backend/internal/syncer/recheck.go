@@ -145,6 +145,9 @@ func fullRecheck(reason string) error { return errFullRecheck{reason: reason} }
 func (s *Service) fastRecheck(ctx context.Context, app store.Application, record store.PlanRecord) (core.Plan, *liveObjects, error) {
 	plan := record.Plan
 	switch {
+	case len(plan.Selection.Recreations) > 0:
+		// Pods, revisions and retained PVCs can change without a controller update.
+		return core.Plan{}, nil, fullRecheck("StatefulSet recreation requires live dependency checks")
 	case record.RecheckBasis == "":
 		return core.Plan{}, nil, fullRecheck("plan has no recorded basis")
 	case plan.Rollback != nil || plan.Decommission:

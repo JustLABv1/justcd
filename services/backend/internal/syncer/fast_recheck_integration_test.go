@@ -176,5 +176,16 @@ func verifyIntegrationFastRecheck(t *testing.T, ctx context.Context, svc *Servic
 		expectFast(fresh)
 		write("three")
 		expectFull(fresh, "revision moved")
+		// Model the gap between deletion and recreation with a disposable fixture.
+		if err := kubeClient.CoreV1().ConfigMaps(namespace).Delete(ctx, name("a"), metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.PreviewPlan(ctx, current); err != nil {
+			t.Fatal(err)
+		}
+		after, err := db.ManagedResources(ctx, app.ID)
+		if err != nil || !reflect.DeepEqual(managed, after) {
+			t.Fatalf("preview changed managed inventory during replacement: %v", err)
+		}
 	})
 }

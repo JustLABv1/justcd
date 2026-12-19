@@ -533,6 +533,19 @@ paths:
         '400': { description: Invalid policy }
         '403': { description: Owner role and CSRF required }
         '409': { description: Application policy is managed by Git }
+  /operations/{operationID}/recovery:
+    parameters:
+      - { name: operationID, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Inspect an interrupted StatefulSet replacement and its reviewed dependents
+      responses:
+        '200':
+          description: Live recovery observations, controller first
+          content:
+            application/json:
+              schema: { type: array, items: { type: string } }
+        '404': { description: No interrupted replacement found }
+        '502': { description: Cluster inspection failed }
   /operations/{operationID}/schedule-override:
     parameters:
       - { name: operationID, in: path, required: true, schema: { type: string } }
@@ -1161,13 +1174,17 @@ paths:
     post:
       summary: Queue plan generation without waiting for Git or Kubernetes
       parameters:
+        - in: query
+          name: preview
+          schema: { type: boolean }
+          description: Return a read-only diff without replacing the review plan. Also used automatically during an active sync.
         - in: header
           name: Idempotency-Key
           schema: { type: string, maxLength: 128 }
           description: Retrying the same request returns its original task. Concurrent equivalent requests share active work.
       responses:
         '202':
-          description: Durable background task. Poll its Location or /tasks/{taskID}; a successful result contains the immutable review plan and a failed result contains the structured API error.
+          description: Durable background task. Poll its Location or /tasks/{taskID}; a successful result contains the immutable review plan or a read-only preview and a failed result contains the structured API error.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BackgroundTask' }

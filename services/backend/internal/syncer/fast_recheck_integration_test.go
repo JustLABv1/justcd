@@ -92,6 +92,18 @@ func verifyIntegrationFastRecheck(t *testing.T, ctx context.Context, svc *Servic
 
 		write("one")
 		created := plan()
+		currentApp, err := db.ApplicationByID(ctx, app.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, err := svc.PreviewPlan(ctx, currentApp)
+		if err != nil || preview.Status != "preview" || preview.ID == created.ID || preview.Plan.Digest != created.Plan.Digest {
+			t.Fatalf("unexpected preview status=%s err=%v", preview.Status, err)
+		}
+		saved, err := db.ListPlans(ctx, app.ID, 2)
+		if err != nil || len(saved) != 1 || saved[0].ID != created.ID || saved[0].Status != "current" {
+			t.Fatalf("preview changed saved plans: %v", err)
+		}
 		expectFast(created)
 		executeCrashFixture(t, ctx, svc, app, created, ownerID)
 		targets, err := svc.RollbackTargets(ctx, app.ID)

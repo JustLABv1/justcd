@@ -526,7 +526,7 @@ type planResult struct {
 }
 
 func (s *Service) calculatePlan(ctx context.Context, app store.Application, selection core.PlanSelection) (planResult, error) {
-	plan, desired, input, err := s.calculatePlanInput(ctx, app, selection)
+	plan, desired, input, err := s.calculatePlanInput(ctx, app, selection, false)
 	if err != nil {
 		return planResult{}, err
 	}
@@ -538,7 +538,14 @@ func (s *Service) calculatePlan(ctx context.Context, app store.Application, sele
 	return planResult{plan: plan, desired: desired, basis: basis, live: input.Live}, nil
 }
 
-func (s *Service) calculatePlanInput(ctx context.Context, app store.Application, selection core.PlanSelection) (core.Plan, []core.Resource, planInput, error) {
+// PreviewPlan never supersedes a reviewed plan or bootstraps a project.
+func (s *Service) PreviewPlan(ctx context.Context, app store.Application) (store.PlanRecord, error) {
+	plan, desired, _, err := s.calculatePlanInput(ctx, app, core.PlanSelection{}, true)
+	now := time.Now().UTC()
+	return store.PlanRecord{ID: store.NewID(), Plan: plan, Desired: desired, Status: "preview", CreatedAt: now, ExpiresAt: now}, err
+}
+
+func (s *Service) calculatePlanInput(ctx context.Context, app store.Application, selection core.PlanSelection, preview bool) (core.Plan, []core.Resource, planInput, error) {
 	ctx, span := otel.Tracer("justcd/planner").Start(ctx, "plan.calculate")
 	defer span.End()
 	span.SetAttributes(attribute.String("application.id", app.ID), attribute.String("renderer", app.Renderer))
@@ -606,6 +613,9 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	// workload access until the namespace exists. OpenShift project requests
 	// bootstrap requester access; ordinary Kubernetes creation stays dry-run.
 	input.AuthorizeNamespaceBootstrap = func(ctx context.Context) error {
+		if preview {
+			return errors.New("read-only preview cannot bootstrap an OpenShift project; check again after the operation finishes")
+		}
 		_, _, err := s.Store.ReviewByPreviewApplication(ctx, app.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

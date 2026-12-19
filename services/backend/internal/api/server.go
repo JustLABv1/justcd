@@ -108,6 +108,7 @@ func (s *Server) routes() {
 	s.Mux.Handle("PUT /api/v1/workspaces/{workspaceID}/deployment-schedule", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.putDeploymentSchedule))))
 	s.Mux.Handle("GET /api/v1/applications/{applicationID}/deployment-schedule", s.requireAuth(http.HandlerFunc(s.getDeploymentSchedule)))
 	s.Mux.Handle("PUT /api/v1/applications/{applicationID}/deployment-schedule", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.putDeploymentSchedule))))
+	s.Mux.Handle("GET /api/v1/operations/{operationID}/recovery", s.requireAuth(http.HandlerFunc(s.inspectRecreation)))
 	s.Mux.Handle("POST /api/v1/operations/{operationID}/cancel", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.cancelQueuedOperation))))
 	s.Mux.Handle("POST /api/v1/operations/{operationID}/schedule-override", s.requireAuth(s.requireCSRF(http.HandlerFunc(s.overrideOperationSchedule))))
 	s.Mux.Handle("GET /api/v1/workspaces", s.requireAuth(http.HandlerFunc(s.listWorkspaces)))

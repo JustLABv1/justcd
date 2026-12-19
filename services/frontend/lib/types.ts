@@ -471,6 +471,7 @@ export type OwnershipConflict = {
 
 export type RecreationSelection = { identity: Identity; propagationPolicy: "Orphan" | "Foreground" | "Background" }
 export type Change = {
+  validationBlocked?: string
   recreationRequired?: boolean
   recreationBlocked?: string
   recreation?: { propagationPolicy: RecreationSelection["propagationPolicy"]; dependencies?: { kind: string; name: string; uid: string; owners: unknown }[] }

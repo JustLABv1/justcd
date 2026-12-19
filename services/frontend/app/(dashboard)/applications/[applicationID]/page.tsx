@@ -181,7 +181,7 @@ export default function ApplicationDetailPage() {
     const results = await Promise.allSettled([
       api<ListResponse<Workspace>>("/api/v1/workspaces").then((value) => { if (current()) setWorkspace(value.items.find((item) => item.id === app.workspaceId) ?? null) }).finally(() => done("workspace")),
       api<ListResponse<WorkspaceMember>>(`/api/v1/workspaces/${encodeURIComponent(app.workspaceId)}/members`).catch(() => ({ items: [] as WorkspaceMember[] })).then((value) => { if (current()) setWorkspaceMembers(value.items) }),
-      api<ListResponse<PlanRecord>>(`${appPath}/plans`).then((value) => { if (current()) { setPlansError(null); setPlans(value.items); setActivePlan((selected) => selected ? value.items.find((item) => item.id === selected.id) ?? value.items[0] ?? null : value.items.find((item) => item.id === new URLSearchParams(window.location.search).get("planId")) ?? value.items[0] ?? null) } }).catch((cause) => { if (current()) setPlansError(cause) }).finally(() => done("plans")),
+      api<ListResponse<PlanRecord>>(`${appPath}/plans`).then((value) => { if (current()) { setPlansError(null); setPlans(value.items); setActivePlan((selected) => selected?.status === "preview" ? selected : selected ? value.items.find((item) => item.id === selected.id) ?? value.items[0] ?? null : value.items.find((item) => item.id === new URLSearchParams(window.location.search).get("planId")) ?? value.items[0] ?? null) } }).catch((cause) => { if (current()) setPlansError(cause) }).finally(() => done("plans")),
       api<ListResponse<ManagedResource>>(`${appPath}/resources`).then((value) => { if (current()) setResources(value.items) }).finally(() => done("resources")),
       api<ListResponse<Operation>>(`${appPath}/operations`).then((value) => { if (current()) { setOperations(value.items); setOperationsError(null) } }).catch((cause) => { if (current()) setOperationsError(cause) }).finally(() => done("operations")),
       api<ListResponse<ApplicationHealthTransition>>(`${appPath}/health-history`).then((value) => { if (current()) setHealthHistory(value.items) }).catch(() => { if (current()) setHealthHistory([]) }),
@@ -296,7 +296,7 @@ export default function ApplicationDetailPage() {
   const changesInProgress = backgroundTasks.tasks.some(taskPending) || operations.some((operation) => operation.type !== "resource_action" && (operation.status === "queued" || operation.status === "running"))
   const hasPendingOperation = operations.some((operation) => operation.status === "queued" || operation.status === "running")
   const activePlanId = activePlan?.id
-  const activePlanRequiresApproval = activePlan?.plan.requiresApproval ?? false
+  const activePlanRequiresApproval = activePlan?.status === "current" && activePlan.plan.requiresApproval
   useEffect(() => {
     if (!activePlanId || !activePlanRequiresApproval) {
       return
@@ -331,6 +331,7 @@ export default function ApplicationDetailPage() {
         setRollbackTargets(nextRollbackTargets.items)
         setApplication(nextApplication)
         setActivePlan(current => {
+          if (current?.status === "preview") return current
           const selected = nextPlans.items.find((plan) => plan.id === current?.id)
           return selected && (selected.status === "current" || current?.status !== "current")
             ? selected : nextPlans.items[0] ?? null
@@ -359,9 +360,9 @@ export default function ApplicationDetailPage() {
     setBusy(true); setPendingAction("create-plan"); setError(null); setApprovalSummary(null)
     userPlanRef.current = true
     try {
-      const plan = await toast.promise(backgroundTasks.run<PlanRecord>(`/api/v1/applications/${encodeURIComponent(applicationID)}/plans`), {
+      const plan = await toast.promise(backgroundTasks.run<PlanRecord>(`/api/v1/applications/${encodeURIComponent(applicationID)}/plans${hasPendingOperation && !deletionPlan ? "?preview=true" : ""}`), {
         loading: "Building a plan from the Git revision…",
-        success: (created) => created.plan.decommission
+        success: (created) => created.status === "preview" ? "Read-only preview ready. Existing plans and approvals are unchanged." : created.plan.decommission
           ? `Deletion plan ready: ${created.plan.changes.length} resource${created.plan.changes.length === 1 ? "" : "s"} remaining to delete.`
           : created.plan.changes.length ? `Plan ready: ${created.plan.changes.length} change${created.plan.changes.length === 1 ? "" : "s"} to review.` : "The application already matches its Git revision.",
         error: null,
@@ -369,7 +370,7 @@ export default function ApplicationDetailPage() {
       setConflictReview([])
       setPlansError(null)
       setActivePlan(plan)
-      setPlans((current) => [plan, ...current.filter((item) => item.id !== plan.id)])
+      if (plan.status !== "preview") setPlans((current) => [plan, ...current.filter((item) => item.id !== plan.id)])
       selectTab("changes")
       await refreshSummary()
     } catch (cause) {
@@ -810,12 +811,14 @@ export default function ApplicationDetailPage() {
   const namespaceMismatch = Boolean(application?.renderer === "kustomize" && kustomization?.namespace && application.namespaces.length === 1 && kustomization.namespace !== application.namespaces[0].namespace)
   if (loading && !application) return <ApplicationDetailSkeleton />
 
-  const createPlanDisabled = Boolean(application && (busy || hasPendingOperation || (application.decommissioning || application.configurationMissing
-    ? !canApprove
-    : !canDeploy || (namespaceMismatch && !application.kustomizeNamespaceOverride))))
+  const deletionPlan = application?.decommissioning || application?.configurationMissing
+  const refreshReason = busy ? "Wait for the current action to finish."
+    : deletionPlan && hasPendingOperation ? "Wait for the operation to finish before planning deletion."
+    : deletionPlan ? (!canApprove ? "An owner must plan deletion." : undefined)
+    : !canDeploy ? "A deployer or owner must check for changes." : undefined
+  const createPlanDisabled = Boolean(refreshReason)
   const aiInAttention: boolean = Boolean(application?.statusIssues?.length) && activeTab === "topology"
   const appStatus = application ? deriveApplicationStatus(application, { plan: latestPlan ?? null, conflictCount: ownershipConflict ? ownershipConflicts.length : 0 }) : null
-  const planBlockedByNamespace = Boolean(application && namespaceMismatch && !application.kustomizeNamespaceOverride)
 
   const operationBar = (embedded: boolean) => visibleOperation && application ? <OperationBar embedded={embedded} hideStages={!embedded} aiAction={visibleOperation.status === "failed" ? <AIAssistant key={`ai-op-${visibleOperation.id}`} workspaceId={application.workspaceId} applicationId={application.id} features={["summary", "diagnose"]} operations={[visibleOperation]} initialOperationId={visibleOperation.id} autoRun="summary" buttonLabel="Explain failure" /> : undefined} onCreatePlan={() => void createPlan()} canCreatePlan={!createPlanDisabled} key={visibleOperation.id} operation={visibleOperation} plan={plans.find((plan) => plan.id === visibleOperation.planId)} checkpointId={visibleOperationCheckpoint} canRestore={canApprove} disabled={busy || hasPendingOperation} onRestore={(target) => void createRollbackPlan(target)} canCancel={canDeploy && !busy} scheduleActions={visibleOperation.status === "queued" ? <ScheduledOperationActions operation={visibleOperation} canOverride={canApprove} canCancel={canDeploy} onUpdated={loadData} /> : undefined} onUpdated={loadData} onReviewResource={(identity) => { const operationPlan = plans.find((plan) => plan.id === visibleOperation.planId); if (operationPlan) setActivePlan(operationPlan); setReviewResource(diffId(identity)); selectTab("changes") }} /> : null
 
@@ -823,23 +826,22 @@ export default function ApplicationDetailPage() {
   // ("Check for changes"), or a current plan with changes waiting for review. Up to date, there is none;
   // checking again then lives in the ⋯ menu with everything else.
   const refreshIsNextStep = (!latestPlan || appStatus?.plan.state === "stale" || appStatus?.plan.state === "expired") && plansError == null
-  const refreshLabel = latestPlan || plansError != null ? "Check for changes" : "Create plan"
+  const refreshLabel = hasPendingOperation && !deletionPlan ? "Preview changes" : latestPlan || plansError != null ? "Check for changes" : "Create plan"
   const reviewIsNextStep = !refreshIsNextStep && appStatus?.plan.state === "current" && (appStatus.pendingChanges ?? 0) > 0 && activeTab !== "changes"
-  const refreshBlocked = planBlockedByNamespace && !application?.configurationMissing && !application?.decommissioning && canDeploy
   const runtimeIssue = appStatus ? runtimeProblem(appStatus) : false
-  const refreshButton = <Button loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled || refreshBlocked}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>
+  const refreshButton = <Button loading={pendingAction === "create-plan"} onClick={() => void createPlan()} disabled={createPlanDisabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" /><span className="max-sm:sr-only">{refreshLabel}</span></Button>
   const headerActions = application && <>
       {pendingData.workspace && <span role="status" className="text-sm text-muted-foreground">Loading permissions…</span>}
-      {refreshIsNextStep && activeTab !== "changes" && (refreshBlocked
+      {refreshIsNextStep && activeTab !== "changes" && (refreshReason
         ? <Tooltip>
           <TooltipTrigger render={<span tabIndex={0} className="inline-flex" />}>{refreshButton}</TooltipTrigger>
-          <TooltipContent>Choose a namespace override before checking for changes</TooltipContent>
+          <TooltipContent>{refreshReason}</TooltipContent>
         </Tooltip>
         : refreshButton)}
       {reviewIsNextStep && <Button onClick={() => selectTab("changes")}><span>Review {appStatus!.pendingChanges} {appStatus!.pendingChanges === 1 ? "change" : "changes"}</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} aria-hidden="true" data-icon="inline-end" /></Button>}
-      {!aiInAttention && <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} />}
+      {!aiInAttention && <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.status === "preview" ? undefined : activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} />}
       <RowActions label={application.name} items={[
-        ...(!refreshIsNextStep && activeTab !== "changes" && (canDeploy || canApprove) ? [{ label: refreshLabel, icon: RefreshIcon, disabled: createPlanDisabled || refreshBlocked, onSelect: () => void createPlan() }] : []),
+        ...(!refreshIsNextStep && activeTab !== "changes" && (canDeploy || canApprove) ? [{ label: refreshLabel, icon: RefreshIcon, disabled: createPlanDisabled, onSelect: () => void createPlan() }] : []),
         ...(canUploadSource ? [{ label: "Upload new version", icon: Upload01Icon, separatorBefore: true, disabled: busy || application.decommissioning, onSelect: () => router.push(`/applications/${applicationID}/publish`) }] : []),
         ...(canApprove && manualPublication && !application.decommissioning ? [
           { label: "Update build setup", icon: Wrench01Icon, disabled: busy, onSelect: () => router.push(`/applications/${applicationID}/build-setup`) },
@@ -872,7 +874,7 @@ export default function ApplicationDetailPage() {
         conflictCount={ownershipConflict ? ownershipConflicts.length : 0} onReviewConflicts={() => setConflictOpen(true)}
         namespaceMismatch={namespaceMismatch} kustomizeNamespace={kustomization?.namespace} onReviewNamespaceSetting={() => selectTab("settings", "render")}
         onCancelDecommission={() => void cancelDecommission()}
-        aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
+        aiAction={aiInAttention ? <AIAssistant key={`ai-${application.id}-${activePlan?.id}-${activePlan?.plan.digest}`} workspaceId={application.workspaceId} applicationId={application.id} planId={activePlan?.status === "preview" ? undefined : activePlan?.id} features={activeTab === "changes" ? ["plan", "drift", "ask"] : activeTab === "activity" ? ["summary", "ask"] : ["diagnose", "ask"]} operations={activeTab === "activity" ? operations : undefined} /> : undefined} onConfigureExclusion={(issue) => configureIgnore({ mode: "kind", ...(issue.resource ? { version: issue.resource.apiVersion, kind: issue.resource.kind } : {}) })}
         resumeRevision={resumeRevision} onResumeRevisionChange={setResumeRevision} onKeepPin={() => void updateRollbackTracking("keep")} onResume={() => void updateRollbackTracking("resume")} onReviewOwners={() => selectTab("settings", "owners")} />}
       {application && appStatus && <div className="mb-5"><ApplicationStatusStrip application={application} status={appStatus} topology={topology} topologyPending={pendingData.topology} operations={operations} operationsPending={pendingData.operations} operationsError={operationsError} members={workspaceMembers} reconnecting={Boolean(topologyError)} onOpenHealth={() => setHealthOpen(true)} onSelectTab={(tab) => selectTab(tab)} /></div>}
       <Tabs value={activeTab} onValueChange={(value) => selectTab(String(value))} className="min-w-0">
@@ -937,7 +939,7 @@ export default function ApplicationDetailPage() {
             requiredApprovals={requiredApprovals} approvedApprovals={approvedApprovals} approvalsComplete={approvalsComplete} approverRoles={displayedApproverRoles} approverMembers={displayedApproverMembers} approverOwners={displayedApproverOwners} approvalSummary={currentApprovalSummary} approvalError={approvalError && approvalError.planId === activePlanId ? approvalError.cause : null}
             autoApplyAfterApproval={(application.syncPolicy === "auto-safe" || application.syncPolicy === "auto") && !application.autoSyncPaused && !application.decommissioning && !activePlan?.plan.rollback && !activePlan?.plan.decommission}
             approvalComment={approvalComment} onApprovalCommentChange={setApprovalComment} onApprove={approvePlan} onApply={() => void applyPlan()} onCreatePlan={() => void createPlan()}
-            refresh={canDeploy || canApprove ? { label: refreshLabel, primary: refreshIsNextStep, disabled: createPlanDisabled || refreshBlocked, disabledReason: refreshBlocked ? "Choose a namespace override before checking for changes" : undefined } : undefined}
+            refresh={canDeploy || canApprove ? { label: refreshLabel, primary: refreshIsNextStep, disabled: createPlanDisabled, disabledReason: refreshReason } : undefined}
             operationDetails={visibleOperation && visibleOperation.planId === activePlan?.id ? operationBar(false) : undefined}
             approvalPending={backgroundTasks.tasks.some((task) => task.kind === "approval" && taskPending(task))}
             planTask={backgroundTasks.tasks.find((task) => task.kind === "plan")}

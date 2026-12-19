@@ -83,6 +83,7 @@ type RecreationSelection struct {
 }
 
 type Change struct {
+	ValidationBlocked   string                 `json:"validationBlocked,omitempty"`
 	RecreationRequired  bool                   `json:"recreationRequired,omitempty"`
 	RecreationBlocked   string                 `json:"recreationBlocked,omitempty"`
 	Recreation          *StatefulSetRecreation `json:"recreation,omitempty"`
@@ -537,6 +538,9 @@ func AuthorizeApplyMany(plan Plan, approvals []DeletionApproval, now time.Time) 
 	var deletes []Change
 	var privileged []Change
 	for _, change := range plan.Changes {
+		if change.ValidationBlocked != "" {
+			return errors.New(change.ValidationBlocked)
+		}
 		if change.RecreationRequired && change.Recreation == nil {
 			return errors.New("StatefulSet update requires an explicitly reviewed recreation policy or exclusion")
 		}

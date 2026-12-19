@@ -354,3 +354,53 @@ func TestRecreationWaitFailsWhenClaimDisappears(t *testing.T) {
 		t.Fatalf("unsafe missing-claim handling: %v", err)
 	}
 }
+
+func TestInspectRecreationReadsOnlyReviewedResources(t *testing.T) {
+	live, _, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{Dependencies: []core.RecreationDependency{
+		{Kind: "PersistentVolumeClaim", Name: "data-db-0", UID: "claim"},
+		{Kind: "Pod", Name: "db-0", UID: "pod"},
+	}}
+	for _, tc := range []struct {
+		objects []runtime.Object
+		want    string
+	}{
+		{nil, "Controller absent"},
+		{[]runtime.Object{live}, "Original controller present"},
+	} {
+		client := recreationClient(append(tc.objects, dependent("Pod", "db-0", "pod"))...)
+		report, err := inspectRecreation(context.Background(), client, change)
+		if err != nil || len(report) != 3 || !strings.Contains(report[0], tc.want) || !strings.Contains(report[1], "missing") || !strings.Contains(report[2], "orphaned") {
+			t.Fatalf("%v %v", report, err)
+		}
+		for _, action := range client.Actions() {
+			if action.GetVerb() != "get" {
+				t.Fatal(action)
+			}
+		}
+	}
+}
+
+func TestInvalidUpdateRemainsReviewableButCannotApply(t *testing.T) {
+	live, desired, change := recreationFixture(t)
+	change.RecreationRequired = false
+	client := recreationClient(live)
+	client.PrependReactor("patch", "statefulsets", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonInvalid, Message: "private value"}}
+	})
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Group: "apps", Version: "v1"}})
+	mapper.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "StatefulSet"}, meta.RESTScopeNamespace)
+	clients := &kube.Clients{Dynamic: client, Mapper: mapper}
+	input := planInput{Mapper: clients, NamespaceClients: map[string]*kube.Clients{"team": clients}}
+	plan := core.Plan{ApplicationID: "app", Changes: []core.Change{change, {Kind: core.Create}}}
+	body, _ := desired.MarshalJSON()
+	if err := (&Service{}).reconcileUpdatePlan(context.Background(), input, &plan, []core.Resource{{Identity: change.Identity, Manifest: body}}, []core.Resource{{Identity: change.Identity, Manifest: change.Before}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Changes) != 2 || plan.Changes[0].RecreationRequired || plan.Changes[0].ValidationBlocked == "" || strings.Contains(plan.Changes[0].ValidationBlocked, "private value") {
+		t.Fatal(plan.Changes)
+	}
+	if core.AuthorizeApplyMany(plan, nil, time.Now()) == nil {
+		t.Fatal("invalid update authorized")
+	}
+}

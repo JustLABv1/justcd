@@ -66,6 +66,9 @@ func (s *Service) ApplyWithApprovals(ctx context.Context, planID, actorID string
 		return store.Operation{}, err
 	}
 	for _, change := range record.Plan.Changes {
+		if change.ValidationBlocked != "" {
+			return store.Operation{}, errors.New(change.ValidationBlocked)
+		}
 		if change.RecreationRequired && change.Recreation == nil {
 			return store.Operation{}, errors.New("select a StatefulSet recreation policy or exclude the update before applying")
 		}
@@ -813,6 +816,9 @@ func (s *Service) applyResource(ctx context.Context, input planInput, applicatio
 			return fmt.Errorf("recheck create target %s %s/%s: %w", resource.Identity.Kind, resource.Identity.Namespace, resource.Identity.Name, err)
 		}
 	} else if change.Kind == core.Update {
+		if change.ValidationBlocked != "" {
+			return errors.New(change.ValidationBlocked)
+		}
 		if change.RecreationRequired && change.Recreation == nil {
 			return errors.New("StatefulSet recreation policy is required")
 		}

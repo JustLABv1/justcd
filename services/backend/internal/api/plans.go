@@ -145,10 +145,24 @@ func (s *Server) createPlanNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var record store.PlanRecord
+	preview := r.URL.Query().Get("preview") == "true"
+	if preview && (app.Decommissioning || app.ConfigurationMissing) {
+		writeError(w, http.StatusConflict, "application configuration changed; review its deletion status before planning")
+		return
+	}
 	if app.Decommissioning || app.ConfigurationMissing {
 		record, err = s.Syncer.BuildDecommissionPlan(r.Context(), app, currentUser(r).ID)
 	} else {
-		record, err = s.Syncer.BuildPlan(r.Context(), app.ID, currentUser(r).ID)
+		active, checkErr := s.Store.ApplicationHasActiveOperation(r.Context(), app.ID)
+		if checkErr != nil {
+			writeStoreError(w, "could not check active operations")
+			return
+		}
+		if active || preview {
+			record, err = s.Syncer.PreviewPlan(r.Context(), app)
+		} else {
+			record, err = s.Syncer.BuildPlan(r.Context(), app.ID, currentUser(r).ID)
+		}
 	}
 	if err != nil {
 		var conflicts *syncer.OwnershipConflicts
@@ -249,6 +263,10 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, change := range record.Plan.Changes {
+		if change.ValidationBlocked != "" {
+			writeError(w, http.StatusConflict, change.ValidationBlocked)
+			return
+		}
 		if change.RecreationRequired && (change.Recreation == nil || change.RecreationBlocked != "") {
 			writeError(w, http.StatusConflict, "select a safe StatefulSet recreation policy or exclude the update before approving")
 			return
@@ -604,12 +622,19 @@ func (s *Server) createPlanSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	freshSource, _, err := s.Syncer.CalculatePlanWithSelection(r.Context(), app, record.Plan.Selection)
-	if err != nil {
+	// If the previous replacement cannot be validated, start a clean review.
+	// Never carry its approvals or a destructive selection into the new plan.
+	resetRecreation := err != nil && len(record.Plan.Selection.Recreations) > 0
+	if err != nil && !resetRecreation {
 		writePlanFailure(w, http.StatusUnprocessableEntity, "could not safely recheck the plan", app.ID, err)
 		return
 	}
-	if record.Status != "current" || !time.Now().Before(record.ExpiresAt) || freshSource.Digest != record.Plan.Digest {
-		refreshed, buildErr := s.Syncer.BuildPlanWithSelection(r.Context(), app, currentUser(r).ID, record.Plan.Selection)
+	if resetRecreation || record.Status != "current" || !time.Now().Before(record.ExpiresAt) || freshSource.Digest != record.Plan.Digest {
+		selection := record.Plan.Selection
+		if resetRecreation {
+			selection = core.PlanSelection{}
+		}
+		refreshed, buildErr := s.Syncer.BuildPlanWithSelection(r.Context(), app, currentUser(r).ID, selection)
 		if buildErr != nil {
 			writeError(w, http.StatusConflict, "plan is stale; refresh it before changing the selection")
 			return
@@ -917,3 +942,44 @@ func (s *Server) listApplicationOperations(w http.ResponseWriter, r *http.Reques
 }
 
 var _ = errors.Is
+
+func (s *Server) inspectRecreation(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	op, err := s.Store.OperationByID(ctx, r.PathValue("operationID"))
+	if err != nil || op.PlanID == nil || op.Status != "failed" {
+		writeError(w, http.StatusNotFound, "failed operation not found")
+		return
+	}
+	app, err := s.Store.ApplicationByID(ctx, op.ApplicationID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, "viewer") {
+		return
+	}
+	record, err := s.Store.PlanByID(ctx, *op.PlanID)
+	if err != nil || record.Plan.ApplicationID != app.ID {
+		writeError(w, http.StatusNotFound, "reviewed plan not found")
+		return
+	}
+	for _, resource := range op.Progress.Resources {
+		if resource.ReasonCode != "statefulset_recreation_incomplete" {
+			continue
+		}
+		for _, change := range record.Plan.Changes {
+			if change.Identity.Key() != resource.Identity.Key() || change.Recreation == nil {
+				continue
+			}
+			report, err := s.Syncer.InspectRecreation(ctx, app, change)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, "Could not verify the controller and its dependents. Check cluster access before attempting recovery.")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, report)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "no interrupted StatefulSet recreation found")
+}

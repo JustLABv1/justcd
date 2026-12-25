@@ -19,6 +19,7 @@ import { Menu } from "@/components/panelui/menu"
 import { Dialog } from "@/components/panelui/dialog"
 import { Workbench, useWorkbench } from "@/components/panelui/workbench"
 import { useToast } from "@/components/toast-provider"
+import { FormSelect } from "@/components/form-select"
 import { Input } from "@/components/panelui/input"
 import { EmptyState } from "@/components/ui-kit"
 import { PolicyEvidence, PolicySummary } from "@/components/guardrail-policy"
@@ -109,6 +110,8 @@ export function PlanReview({
     review: (identity: Change["identity"]) => void
   ) => ReactNode
 }) {
+  const [kindFilter, setKindFilter] = useState("")
+  const [namespace, setNamespace] = useState("")
   const [navigatorOpen, setNavigatorOpen] = useState(false)
   const [query, setQuery] = useState(""),
     deferred = useDeferredValue(query)
@@ -137,17 +140,21 @@ export function PlanReview({
       ],
     [supplied, changes, ignored, identityKey, plan]
   )
+  const options = useMemo(() => {
+    const items = (values: string[]) => [...new Set(values)].sort().map(value => ({ value, label:value }))
+    return { kinds:items(entries.map(e=>e.change.identity.kind)), namespaces:items(entries.map(e=>e.change.identity.namespace || "(cluster)")) }
+  }, [entries])
   const counts = useMemo(() => riskCounts(entries), [entries])
   const matching = useMemo(
     () =>
       entries
-        .filter((entry) => matchesEntry(entry, deferred, filter))
+        .filter((entry) => (!kindFilter || entry.change.identity.kind === kindFilter) && (!namespace || (entry.change.identity.namespace || "(cluster)") === namespace) && matchesEntry(entry, deferred, filter))
         .sort(
           (a, b) =>
             groupLabel(a, group).localeCompare(groupLabel(b, group)) ||
             a.key.localeCompare(b.key)
         ),
-    [entries, deferred, filter, group]
+    [entries, deferred, filter, group, kindFilter, namespace]
   )
   const filterItems = useMemo(() => {
     const live = entries.filter((entry) => !entry.ignored)
@@ -183,6 +190,8 @@ export function PlanReview({
     onSelect(key)
   }
   function reviewIdentity(identity: Change["identity"], childId?: string) {
+    setKindFilter("")
+    setNamespace("")
     setQuery("")
     setFilter("all")
     const entry = entries.find(
@@ -294,6 +303,10 @@ export function PlanReview({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          {(options.kinds.length > 1 || options.namespaces.length > 1) && <div className="flex flex-wrap gap-2">
+            {options.kinds.length > 1 && <FormSelect size="sm" className="min-w-0 flex-1" ariaLabel="Filter by resource kind" emptyOption="All kinds" value={kindFilter} onValueChange={setKindFilter} items={options.kinds} />}
+            {options.namespaces.length > 1 && <FormSelect size="sm" className="min-w-0 flex-1" ariaLabel="Filter by namespace" emptyOption="All namespaces" value={namespace} onValueChange={setNamespace} items={options.namespaces} />}
+          </div>}
           {entries.length > 1 && (
             <Chip.Group multiple={false} aria-label="Filter changes" value={[filter]} onValueChange={(next) => setFilter(next[0] ?? "all")}>
               {filterItems.map((item) => (

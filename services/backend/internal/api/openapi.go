@@ -565,6 +565,24 @@ paths:
         '200': { description: Updated queued operation }
         '403': { description: Owner role and CSRF required }
         '409': { description: Operation is no longer queued or reason is empty }
+  /operations/{operationID}/replace:
+    parameters:
+      - { name: operationID, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Atomically retire a scheduled sync and save an updated plan for fresh review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [previewDigest]
+              properties:
+                previewDigest: { type: string }
+      responses:
+        '201': { description: New review plan without prior approvals }
+        '409': { description: Queue or preview changed }
+        '422': { description: Plan calculation failed }
   /operations/{operationID}/cancel:
     parameters:
       - { name: operationID, in: path, required: true, schema: { type: string } }
@@ -1564,6 +1582,15 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BackgroundTask' }
         '404': { description: Task does not exist or belongs to another user }
+  /plans/{planID}/preflight:
+    parameters:
+      - { name: planID, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Re-render a current sync plan and dry-run Kubernetes writes
+      responses:
+        '200': { description: Check timestamp and resource findings }
+        '409': { description: Plan changed or no longer current }
+        '422': { description: Preflight failed }
   /plans/{planID}/apply:
     post:
       summary: Recheck plan freshness and enqueue changes after required approvals

@@ -17,18 +17,25 @@ import (
 )
 
 type planView struct {
-	ID        string                `json:"id"`
-	Plan      core.Plan             `json:"plan"`
-	Trigger   *store.GitPushTrigger `json:"trigger,omitempty"`
-	Resources []core.Identity       `json:"resources"`
-	CreatedBy string                `json:"createdBy"`
-	CreatedAt time.Time             `json:"createdAt"`
-	ExpiresAt time.Time             `json:"expiresAt"`
-	Status    string                `json:"status"`
+	PartialExclusions []core.Identity       `json:"partialExclusions,omitempty"`
+	ID                string                `json:"id"`
+	Plan              core.Plan             `json:"plan"`
+	Trigger           *store.GitPushTrigger `json:"trigger,omitempty"`
+	Resources         []core.Identity       `json:"resources"`
+	CreatedBy         string                `json:"createdBy"`
+	CreatedAt         time.Time             `json:"createdAt"`
+	ExpiresAt         time.Time             `json:"expiresAt"`
+	Status            string                `json:"status"`
 }
 
 func toPlanView(record store.PlanRecord) planView {
 	plan := record.Plan
+	var partial []core.Identity
+	if record.Status == "current" {
+		partial = core.PartialExclusions(plan)
+	}
+	plan.Changes = append([]core.Change{}, plan.Changes...)
+	plan.Ignored = append([]core.Change{}, plan.Ignored...)
 	resources := make([]core.Identity, 0, len(record.Desired))
 	for _, resource := range record.Desired {
 		resources = append(resources, resource.Identity)
@@ -41,7 +48,7 @@ func toPlanView(record store.PlanRecord) planView {
 		plan.Ignored[index].Before = redactManifest(plan.Ignored[index].Before)
 		plan.Ignored[index].After = redactManifest(plan.Ignored[index].After)
 	}
-	return planView{ID: record.ID, Plan: plan, Trigger: record.Trigger, Resources: resources, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, Status: record.Status}
+	return planView{PartialExclusions: partial, ID: record.ID, Plan: plan, Trigger: record.Trigger, Resources: resources, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, Status: record.Status}
 }
 
 func redactManifest(raw json.RawMessage) json.RawMessage {
@@ -976,4 +983,74 @@ func (s *Server) inspectRecreation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeError(w, http.StatusNotFound, "no interrupted StatefulSet recreation found")
+}
+
+func (s *Server) replaceScheduledPlan(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	op, err := s.Store.OperationByID(ctx, r.PathValue("operationID"))
+	if err != nil {
+		writeError(w, 404, "operation not found")
+		return
+	}
+	app, err := s.Store.ApplicationByID(ctx, op.ApplicationID)
+	if err != nil {
+		writeError(w, 404, "application not found")
+		return
+	}
+	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, "deployer") {
+		return
+	}
+	var input struct {
+		PreviewDigest string `json:"previewDigest"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil || input.PreviewDigest == "" {
+		writeError(w, 400, "a preview digest is required")
+		return
+	}
+	if app.ConfigurationMissing || app.Decommissioning || op.Status != "queued" || !op.ScheduleDeferred || op.Type != "sync" {
+		writeError(w, 409, "scheduled sync is no longer replaceable")
+		return
+	}
+	record, err := s.Syncer.PreviewPlan(ctx, app)
+	if err != nil {
+		writePlanFailure(w, 422, "could not refresh the preview", app.ID, err)
+		return
+	}
+	if record.Plan.Digest != input.PreviewDigest {
+		writeError(w, 409, "Git or the cluster changed. Preview the changes again.")
+		return
+	}
+	record.CreatedBy = currentUser(r).ID
+	record.Status = "current"
+	record.ExpiresAt = record.CreatedAt.Add(15 * time.Minute)
+	if err := s.Store.ReplaceScheduledPlan(ctx, record, op.ID); err != nil {
+		if errors.Is(err, store.ErrPlanNotCurrent) {
+			writeError(w, 409, "The queued sync changed or matches this preview. Refresh before replacing it.")
+			return
+		}
+		writeStoreError(w, "could not replace scheduled sync")
+		return
+	}
+	writeJSON(w, 201, toPlanView(record))
+}
+
+func (s *Server) preflightPlan(w http.ResponseWriter, r *http.Request) {
+	record, app, ok := s.authorizedPlan(w, r, "deployer")
+	if !ok {
+		return
+	}
+	if record.Status != "current" || record.Plan.Decommission || record.Plan.Rollback != nil || time.Now().After(record.ExpiresAt) {
+		writeError(w, 409, "Check for changes to get a current sync plan.")
+		return
+	}
+	findings, err := s.Syncer.Preflight(r.Context(), app, record)
+	if errors.Is(err, store.ErrPlanNotCurrent) {
+		writeError(w, 409, "The reviewed inputs changed. Check for changes again.")
+		return
+	}
+	if err != nil {
+		writePlanFailure(w, 422, "could not complete preflight checks", app.ID, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"checkedAt": time.Now().UTC(), "findings": findings})
 }

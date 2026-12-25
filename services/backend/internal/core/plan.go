@@ -83,6 +83,7 @@ type RecreationSelection struct {
 }
 
 type Change struct {
+	Origin              string                 `json:"origin,omitempty"`
 	ValidationBlocked   string                 `json:"validationBlocked,omitempty"`
 	RecreationRequired  bool                   `json:"recreationRequired,omitempty"`
 	RecreationBlocked   string                 `json:"recreationBlocked,omitempty"`
@@ -342,6 +343,7 @@ func RefreshDigest(plan *Plan) error {
 	canonical.Ignored = append([]Change(nil), plan.Ignored...)
 	for _, changes := range [][]Change{canonical.Changes, canonical.Ignored} {
 		for i := range changes {
+			changes[i].Origin = "" // Display hint, independent of approval identity.
 			var err error
 			if changes[i].Before, err = canonicalManifest(changes[i].Before); err != nil {
 				return err

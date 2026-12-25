@@ -636,7 +636,13 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	for _, namespace := range prerequisites.NamespaceCreations {
 		input.MissingNamespaces[namespace.Name] = true
 	}
-	live, changedIgnoredFields, err := s.liveSnapshot(ctx, input, desired)
+	managed, err := s.Store.ManagedResources(ctx, app.ID)
+	if err != nil {
+		return core.Plan{}, nil, planInput{}, err
+	}
+	snapshotCtx, finishSnapshot := s.beginStage(ctx, stageLiveSnapshot)
+	live, changedIgnoredFields, err := s.snapshotManagedResources(snapshotCtx, input, desired, managed)
+	finishSnapshot()
 	if err != nil {
 		return core.Plan{}, nil, planInput{}, &planStageError{stage: "cluster", err: err}
 	}
@@ -645,15 +651,15 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 		observability.MarkError(span, err)
 		return core.Plan{}, nil, planInput{}, err
 	}
-	managed, err := s.Store.ManagedResources(ctx, app.ID)
-	if err != nil {
-		return core.Plan{}, nil, planInput{}, err
-	}
 	previousByKey := make(map[string][]byte, len(managed))
 	for _, resource := range managed {
 		previousByKey[resource.Identity.Key()] = resource.Manifest
 	}
 	for index := range plan.Changes {
+		c := &plan.Changes[index]
+		if len(ignoredPathsFor(input, c.Identity)) == 0 {
+			c.Origin = changeOrigin(*c, previousByKey[c.Identity.Key()])
+		}
 		if plan.Changes[index].Kind == core.Update {
 			plan.Changes[index].Before, plan.Changes[index].After, err = render.ComparisonManifests(plan.Changes[index].Before, plan.Changes[index].After, previousByKey[plan.Changes[index].Identity.Key()])
 			if err != nil {

@@ -43,6 +43,22 @@ func testDeploymentSchedules(t *testing.T, ctx context.Context, s *Store) {
 	if queued.Status != "queued" || !queued.ScheduleDeferred || len(queued.WaitingReasons) != 1 || queued.NextAllowedAt != nil {
 		t.Fatalf("missing wait state %+v", queued)
 	}
+	// A duplicate plan ID fails after cancellation. Both the lease and
+	// original operation must be restored by transaction rollback.
+	replacement, err := s.PlanByID(ctx, planID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.Plan.Digest = "changed-digest"
+	if err := s.ReplaceScheduledPlan(ctx, replacement, queued.ID); err == nil {
+		t.Fatal("duplicate replacement accepted")
+	}
+	if op, err := s.OperationByID(ctx, queued.ID); err != nil || op.Status != "queued" {
+		t.Fatalf("queue lost after failed replacement: %v %v", op.Status, err)
+	}
+	if active, err := s.ApplicationHasActiveOperation(ctx, app.ID); err != nil || !active {
+		t.Fatalf("lease lost after failed replacement: %v", err)
+	}
 	resetGate := func() {
 		t.Helper()
 		if _, err := s.DB.ExecContext(ctx, `UPDATE cluster_operation_gates SET next_operation_at=NOW() WHERE cluster_id=$1`, app.ClusterID); err != nil {
@@ -138,6 +154,33 @@ func testDeploymentSchedules(t *testing.T, ctx context.Context, s *Store) {
 	}
 	if err := s.FinishOperation(ctx, queued.ID, "succeeded", "fixture complete"); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.SetDeploymentPolicy(ctx, "workspace", app.WorkspaceID, "integration-owner", freeze); err != nil {
+		t.Fatal(err)
+	}
+	replacement.ID = NewID()
+	replacement.CreatedAt = time.Now().UTC()
+	replacement.ExpiresAt = replacement.CreatedAt.Add(time.Hour)
+	if err := s.SavePlan(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	scheduled, err := s.QueueOperation(ctx, app.ID, replacement.ID, "integration-owner", nil, replacement.Plan.Digest, "", time.Minute, OperationProgress{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.ID = NewID()
+	replacement.Plan.Digest = "fresh-review"
+	if err := s.ReplaceScheduledPlan(ctx, replacement, scheduled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if op, err := s.OperationByID(ctx, scheduled.ID); err != nil || op.Status != "cancelled" {
+		t.Fatalf("old queue still active: %v %v", op.Status, err)
+	}
+	if plan, err := s.PlanByID(ctx, replacement.ID); err != nil || plan.Status != "current" {
+		t.Fatalf("replacement missing: %v", err)
+	}
+	if active, err := s.ApplicationHasActiveOperation(ctx, app.ID); err != nil || active {
+		t.Fatal("replacement auto-queued")
 	}
 	// Revoking or disabling the owner invalidates an override at execution time.
 	if _, err := s.DB.ExecContext(ctx, `UPDATE users SET disabled=TRUE WHERE id='integration-schedule-deployer'`); err != nil {

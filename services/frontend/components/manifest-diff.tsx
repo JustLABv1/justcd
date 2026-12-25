@@ -41,6 +41,7 @@ import {
 import { hiddenChangedPaths } from "@/lib/plan-review"
 
 type ManifestDiffProps = {
+  comparison?: boolean
   before: unknown
   after: unknown
   excluded?: boolean
@@ -161,6 +162,7 @@ export function ManifestDiff(props: ManifestDiffProps) {
 function ManifestDiffView({
   before,
   after,
+  comparison = false,
   excluded = false,
   changedPaths,
   takeover = false,
@@ -477,13 +479,13 @@ function ManifestDiffView({
         >
           {!(singleSide && beforeMissing) && (
             <span>
-              Live before
+              {comparison ? "Scheduled" : "Live before"}
               {file && file.before === undefined ? " · file absent" : ""}
             </span>
           )}
           {!(singleSide && !beforeMissing) && (
             <span>
-              {excluded ? "Git reference · excluded" : "Desired after"}
+              {comparison ? "Preview" : excluded ? "Git reference · excluded" : "Desired after"}
               {file && file.after === undefined ? " · file absent" : ""}
             </span>
           )}

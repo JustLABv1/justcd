@@ -64,3 +64,13 @@ test("comparison catches changed redacted content and removed resources", () => 
   assert.equal(comparePlans(original, plan([]))[0].label, "No longer planned")
   assert.equal(comparePlans(original, original).length, 0)
 })
+test("comparison preserves both scheduled and preview actions", () => {
+  const scheduled = { ...change, after: { replicas: 2 } }
+  const next = { ...change, after: { replicas: 3 } }
+  const plan = (...changes) => ({ plan: { changes } })
+  const [difference] = comparePlans(plan(scheduled), plan(next))
+  assert.equal(difference.previous, scheduled)
+  assert.equal(difference.change, next)
+  assert.equal(comparePlans(plan(), plan(next))[0].previous, undefined)
+  assert.equal(comparePlans(plan(scheduled), plan())[0].previous, scheduled)
+})

@@ -42,7 +42,7 @@ const SYNC_LIMIT = 5
 export default function OverviewPage() {
   const { applications, loading, error, refresh } = useWorkspace()
   const currentUser = useCurrentUser()
-  const { workspace, workspaceId } = useWorkspaceSelection()
+  const { workspace, workspaceId, isAdmin, canCreateWorkspace } = useWorkspaceSelection()
   const health = useWorkspaceHealth(workspaceId)
   const [now, setNow] = useState(() => Date.now())
   const [syncRevision, setSyncRevision] = useState(0)
@@ -158,9 +158,9 @@ export default function OverviewPage() {
               </TooltipTrigger>
               <TooltipContent>Refresh now. The overview also updates on its own.</TooltipContent>
             </Tooltip>
-            <Button render={<Link href={workspaceId ? `/applications/new${qs}` : "/workspaces"} />} nativeButton={false}>
+            {total > 0 && workspace && workspace.role !== "viewer" && <Button render={<Link href={`/applications/new${qs}`} />} nativeButton={false}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={1.8} aria-hidden="true" />New application
-            </Button>
+            </Button>}
           </>
         }
       />
@@ -232,8 +232,8 @@ export default function OverviewPage() {
                 }) : (
                   <div className="px-4 py-10 text-center">
                     <p className="text-sm font-medium">{total ? "Nothing needs attention" : "A fresh start"}</p>
-                    <p className="mt-1 text-sm text-muted-foreground">{total ? "No drift, degradation, pauses, or stalled checks." : "Create your first application to start delivering."}</p>
-                    {!total && workspaceId && <Button render={<Link href={`/applications/new${qs}`} />} nativeButton={false} size="sm" className="mt-4">Create application</Button>}
+                    <p className="mt-1 text-sm text-muted-foreground">{total ? "No drift, degradation, pauses, or stalled checks." : workspace?.role === "viewer" ? "Ask a workspace owner or deployer to create the first application." : !workspace && !canCreateWorkspace ? "Ask an administrator to invite you to a workspace." : "Create your first application to start delivering."}</p>
+                    {!total && workspace?.role !== "viewer" && <div className="mt-4 flex flex-wrap justify-center gap-2">{isAdmin ? <Button render={<Link href={`/onboarding${qs}`} />} nativeButton={false} size="sm">Set up delivery</Button> : !workspace && canCreateWorkspace && <Button render={<Link href="/workspaces/new" />} nativeButton={false} size="sm">Create workspace</Button>}{workspaceId && <Button render={<Link href={`/applications/new${qs}`} />} nativeButton={false} variant={isAdmin ? "outline" : "default"} size="sm">Create application</Button>}</div>}
                   </div>
                 )}
                 {attentionItems.length > ATTENTION_LIMIT && (

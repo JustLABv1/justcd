@@ -106,7 +106,7 @@ export function comparePlans(queued: PlanRecord, preview: PlanRecord) {
       c.identity.name,
     ])
   const prior = new Map(queued.plan.changes.map((c) => [key(c), c]))
-  const result: { change: Change; label: string }[] = []
+  const result: { change: Change; previous?: Change; label: string }[] = []
   for (const change of preview.plan.changes) {
     const old = prior.get(key(change))
     if (!old) result.push({ change, label: "Added" })
@@ -117,10 +117,10 @@ export function comparePlans(queued: PlanRecord, preview: PlanRecord) {
       JSON.stringify([old.recreation, old.ignoredPaths, old.after]) !==
         JSON.stringify([change.recreation, change.ignoredPaths, change.after])
     )
-      result.push({ change, label: "Changed" })
+      result.push({ change, previous: old, label: "Changed" })
     prior.delete(key(change))
   }
   for (const change of prior.values())
-    result.push({ change, label: "No longer planned" })
+    result.push({ change, previous: change, label: "No longer planned" })
   return result
 }

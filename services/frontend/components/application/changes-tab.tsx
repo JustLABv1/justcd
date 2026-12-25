@@ -17,7 +17,7 @@ import { ConfirmDisclosure } from "@/components/confirm-disclosure"
 import { PlanRiskCard } from "@/components/ai-plan-risk"
 import { ApproverAvatar, PlanApprovalPanel } from "@/components/plan-approval-panel"
 import { AvatarGroup } from "@/components/panelui/avatar"
-import { AffectedResources } from "@/components/approval-evidence"
+import { PlanImpact } from "./plan-impact"
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/panelui/sheet"
 import { ErrorOutput } from "@/components/error-output"
 import { ErrorDetailsButton } from "@/components/error-details"
@@ -219,7 +219,7 @@ export function ChangesTab({ reviewContext, workspaceId, plans, activePlan, onSe
   approvalComment: string
   onApprovalCommentChange: (comment: string) => void
   onApprove: () => Promise<void>
-  onApply: () => void
+  onApply: () => Promise<void>
   onCreatePlan: () => void
   /**
    * The "Check for changes" button this tab owns: filled when building a plan is the next
@@ -287,8 +287,8 @@ export function ChangesTab({ reviewContext, workspaceId, plans, activePlan, onSe
 
   const recreationBlocked = activePlan?.plan.changes.some(change => change.recreationRequired && (!change.recreation || change.recreationBlocked))
 
-  const approvalAction = activePlan && activePlan.plan.requiresApproval && <ConfirmDisclosure trigger="Review & approve" triggerVariant="default" confirmVariant="default" title="Approve this exact plan?" description={`${requiredApprovals} distinct eligible workspace members must approve this exact plan before it can be applied.${autoApplyAfterApproval ? " The final approval queues this exact plan automatically after rechecking it." : " Applying is a separate action after approval."}`} confirmLabel={autoApplyAfterApproval && approvedApprovals + 1 >= requiredApprovals ? "Approve and sync" : "Approve plan"} onConfirm={onApprove} disabled={blocked || Boolean(validationBlocked) || recreationBlocked || hasOwnershipConflict || selectionDirty || !approvalSummary?.canApprove || !planActionable}>
-                <div className="space-y-3"><Input aria-label="Approval comment" value={approvalComment} maxLength={1000} onChange={(event) => onApprovalCommentChange(event.target.value)} placeholder="Comment (optional)" /><AffectedResources resources={activePlan.plan.changes.filter((change) => change.kind === "delete" || change.recreationRequired || change.takeover || change.identity.clusterScoped).map(change=>change.identity)} /></div>
+  const approvalAction = activePlan && activePlan.plan.requiresApproval && <ConfirmDisclosure key={activePlan.id} trigger="Review & approve" triggerVariant="default" confirmVariant="default" title="Approve this exact plan?" description={`${requiredApprovals} distinct eligible workspace members must approve this exact plan before it can be applied.${autoApplyAfterApproval ? " The final approval queues this exact plan automatically after rechecking it." : " Applying is a separate action after approval."}`} confirmLabel={autoApplyAfterApproval && approvedApprovals + 1 >= requiredApprovals ? "Approve and sync" : "Approve plan"} onConfirm={onApprove} disabled={blocked || Boolean(validationBlocked) || recreationBlocked || hasOwnershipConflict || selectionDirty || !approvalSummary?.canApprove || !planActionable}>
+                <div className="space-y-3"><Input aria-label="Approval comment" value={approvalComment} maxLength={1000} onChange={(event) => onApprovalCommentChange(event.target.value)} placeholder="Comment (optional)" /><PlanImpact plan={activePlan.plan} /></div>
               </ConfirmDisclosure>
 
   const refreshButtonElement = refresh && <Button variant={refresh.primary ? "default" : "outline"} loading={pendingAction === "create-plan"} onClick={onCreatePlan} disabled={refresh.disabled}><HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} aria-hidden="true" />{refresh.label}</Button>
@@ -301,7 +301,7 @@ export function ChangesTab({ reviewContext, workspaceId, plans, activePlan, onSe
   const userCanApprove = Boolean(approvalSummary?.canApprove && !approvalSummary.currentUserApproved)
   const approverNames = [...approverRoles.map(role => role.charAt(0).toUpperCase() + role.slice(1)), ...approverMembers.map(member => member.label), ...(activePlan?.plan.ownerApproval ? ["an application owner"] : [])]
   const approverText = approverNames.length > 1 ? `${approverNames.slice(0, -1).join(", ")} or ${approverNames.at(-1)}` : approverNames[0] ?? "an eligible member"
-  const destructiveApply = Boolean(activePlan?.plan.decommission || activePlan?.plan.changes.some(change => change.recreation || change.kind === "delete"))
+  const destructiveApply = Boolean(activePlan?.plan.rollback || activePlan?.plan.decommission || activePlan?.plan.changes.some(change => change.recreation || change.takeover || change.kind === "delete"))
   const applyLabel = activePlan?.plan.rollback ? "Apply rollback" : activePlan?.plan.decommission ? "Delete resources" : "Sync now"
   // Who approved, shown as faces in the card rather than only behind the disclosure.
   const approvedBy = (approvalSummary?.approvals ?? []).filter(approval => approval.eligible)
@@ -319,7 +319,7 @@ export function ChangesTab({ reviewContext, workspaceId, plans, activePlan, onSe
         : waitingForApproval && !approvalPending ? <span className="truncate text-xs text-muted-foreground">{approvalSummary?.currentUserApproved ? "Waiting for others" : `By ${approverText}`}</span>
         : approvedBy.length > 0 ? <span className="truncate text-xs text-muted-foreground">{approvedByText}</span> : null}
     </> } : {}),
-    ...(!waitingForApproval && !selectionDirty ? { apply: <Button size="sm" className="w-full" variant={destructiveApply ? "destructive" : "default"} loading={pendingAction === "apply-plan"} onClick={onApply} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
+    ...(!waitingForApproval && !selectionDirty ? { apply: destructiveApply ? <ConfirmDisclosure key={activePlan.id} trigger={applyLabel} title={activePlan.plan.rollback ? "Apply rollback?" : "Apply high-impact changes?"} description={`Review the effects of revision ${activePlan.plan.revision.slice(0,12)} before queueing this plan.`} confirmLabel={applyLabel} disabled={applyBlockedReason !== null || busy} confirmDisabled={applyBlockedReason !== null || busy} onConfirm={onApply}><PlanImpact plan={activePlan.plan} /></ConfirmDisclosure> : <Button size="sm" className="w-full" variant="default" loading={pendingAction === "apply-plan"} onClick={() => void onApply()} disabled={applyBlockedReason !== null} aria-describedby="plan-apply-blocked-reason">{applyLabel}</Button> } : {}),
   } : planInactive && activePlan ? {
     // A stale or expired plan says so in its Plan step, with the old diff and a fresh check beside it.
     ready: <>

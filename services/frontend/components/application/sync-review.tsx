@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react"
 import { Alert } from "@/components/panelui/alert"
 import { Button } from "@/components/panelui/button"
+import { Disclosure } from "@/components/ui/collapsible"
+import { ManifestDiff } from "@/components/manifest-diff"
 import { Dialog } from "@/components/panelui/dialog"
 import { Badge } from "@/components/panelui/badge"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -152,7 +154,7 @@ export function SyncReview({
         : findings.length
           ? "Review findings"
           : check
-            ? "Dry-runs passed"
+            ? `Passed · ${new Date(check.checkedAt).toLocaleTimeString()}`
             : !actionable || pending || !canDeploy
               ? "Full dry-run unavailable for this snapshot"
               : "Run checks for creates and deletes",
@@ -252,53 +254,129 @@ export function SyncReview({
         <Alert tone="info">
           <Alert.Icon />
           <Alert.Title>
-            Scheduled · {previous.plan.revision.slice(0, 12)} · {hold.timing}
+            {preview ? "Scheduled vs. preview" : "A sync is scheduled"}
           </Alert.Title>
           <Alert.Description>
             {preview ? (
               <>
-                Latest preview · {plan.revision.slice(0, 12)} ·{" "}
-                {comparison.length} resource differences. The preview uses the
-                full Git selection.
-                <ul className="max-h-44 overflow-auto">
-                  {comparison.map(({ label, change }) => (
-                    <li key={diffId(change.identity)}>
-                      {label} · {change.identity.kind}{" "}
-                      {change.identity.namespace}/{change.identity.name}
-                    </li>
-                  ))}
-                </ul>
+                {" "}
+                {previous.plan.revision.slice(0, 10)} →{" "}
+                {plan.revision.slice(0, 10)} ·{" "}
+                {comparison.length
+                  ? `${comparison.length} resource difference${comparison.length === 1 ? "" : "s"}`
+                  : "No resource differences"}
+                . The preview includes the full Git selection.
               </>
             ) : (
-              "Compare the approved selection with the latest Git and live state before changing the queue."
+              "Compare the approved selection with the latest Git and cluster state before replacing it."
             )}
           </Alert.Description>
-          {canDeploy && (
-            <Alert.Actions>
-              {!preview ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={refresh}
-                >
-                  Compare revisions
-                </Button>
-              ) : (
-                previous.plan.digest !== plan.digest &&
-                !previous.plan.decommission && (
-                  <ConfirmDisclosure
-                    trigger="Replace scheduled sync"
-                    disabled={busy}
-                    title="Replace this scheduled sync?"
-                    description="This cancels the queued operation and saves the full preview for fresh review. Previous exclusions, recreation choices and approvals do not transfer. Normal auto-sync rules still apply."
-                    confirmLabel="Cancel queue and save plan"
-                    onConfirm={() => context.replace(queued, record)}
+          <Alert.Actions>
+            {preview && comparison.length > 0 && (
+              <Dialog>
+                <Dialog.Trigger render={<Button size="sm" variant="outline" />}>
+                  View differences
+                </Dialog.Trigger>
+                <Dialog.Content size="lg">
+                  <Dialog.Header
+                    title="Scheduled vs. preview"
+                    description="Compare planned manifests. A missing action means the resource is outside that plan’s changes."
                   />
-                )
-              )}
-            </Alert.Actions>
-          )}
+                  <Dialog.Body>
+                    <ul className="divide-y">
+                      {comparison.map(({ label, change, previous: old }) => {
+                        const next =
+                          label === "No longer planned" ? undefined : change
+                        const id = change.identity
+                        return (
+                          <li key={diffId(id)} className="space-y-2 py-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="min-w-0 font-medium wrap-anywhere">
+                                {id.kind} {id.namespace && id.namespace + "/"}
+                                {id.name}
+                              </span>
+                              <Badge variant="outline">{label}</Badge>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                              {old?.kind ?? "No action"} →{" "}
+                              {next?.kind ?? "No action"}
+                              {old &&
+                                next &&
+                                old.liveFingerprint !== next.liveFingerprint &&
+                                " · Cluster state changed"}
+                              {old &&
+                                next &&
+                                old.desiredFingerprint !==
+                                  next.desiredFingerprint &&
+                                " · Desired state changed"}
+                            </p>
+                            {old &&
+                              next &&
+                              JSON.stringify(old.after) !==
+                                JSON.stringify(next.after) && (
+                                <Disclosure summary="Compare manifests">
+                                  <ManifestDiff
+                                    comparison
+                                    before={old.after}
+                                    after={next.after}
+                                  />
+                                </Disclosure>
+                              )}
+                            {old &&
+                              next &&
+                              JSON.stringify(old.ignoredPaths) !==
+                                JSON.stringify(next.ignoredPaths) && (
+                                <p className="wrap-anywhere">
+                                  Ignored fields ·{" "}
+                                  {old.ignoredPaths?.join(", ") || "None"} →{" "}
+                                  {next.ignoredPaths?.join(", ") || "None"}
+                                </p>
+                              )}
+                            {old &&
+                              next &&
+                              (old.recreation || next.recreation) && (
+                                <p>
+                                  Replacement ·{" "}
+                                  {old.recreation?.propagationPolicy ?? "None"}{" "}
+                                  →{" "}
+                                  {next.recreation?.propagationPolicy ?? "None"}
+                                </p>
+                              )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </Dialog.Body>
+                </Dialog.Content>
+              </Dialog>
+            )}
+            {canDeploy && (
+              <>
+                {!preview ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={refresh}
+                  >
+                    Compare revisions
+                  </Button>
+                ) : (
+                  previous.plan.digest !== plan.digest &&
+                  !previous.plan.decommission && (
+                    <ConfirmDisclosure
+                      trigger="Replace scheduled sync"
+                      disabled={busy}
+                      title="Replace this scheduled sync?"
+                      description="This cancels the queued operation and saves the full preview for fresh review. Previous exclusions, recreation choices and approvals do not transfer. Normal auto-sync rules still apply."
+                      confirmLabel="Cancel queue and save plan"
+                      onConfirm={() => context.replace(queued, record)}
+                    />
+                  )
+                )}
+              </>
+            )}
+          </Alert.Actions>
         </Alert>
       )}
       {(actionable ||
@@ -368,7 +446,7 @@ export function SyncReview({
                 <Dialog.Content size="lg">
                   <Dialog.Header
                     title="Preflight checks"
-                    description="Readiness of the saved selection"
+                    description={`Plan created ${new Date(record.createdAt).toLocaleString()} · ${plan.revision.slice(0, 12)}`}
                   />
                   <Dialog.Body>
                     <dl className="divide-y">
@@ -378,15 +456,18 @@ export function SyncReview({
                           className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2"
                         >
                           <dt className="font-medium">{label}</dt>
-                          <dd className="min-w-0 break-words text-muted-foreground">
+                          <dd className="min-w-0 wrap-anywhere text-muted-foreground">
                             {value}
                           </dd>
                         </div>
                       ))}
                     </dl>
                     <p className="my-2 text-muted-foreground">
-                      Checks reflect the saved selection. Kubernetes admission
-                      and permissions may change before execution.
+                      {dirty
+                        ? "Save or reset the selection to run checks."
+                        : pending
+                          ? "Checks are unavailable while an operation is queued or running."
+                          : "Checks use the saved selection. Admission and permissions can change before execution."}
                     </p>
                     {actionable && canDeploy && (
                       <Button

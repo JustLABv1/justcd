@@ -326,7 +326,7 @@ export function PlanReviewFixture() {
           approvalComment={comment}
           onApprovalCommentChange={setComment}
           onApprove={async () => setApproved(true)}
-          onApply={() => {}}
+          onApply={async () => {}}
           onCreatePlan={() => {}}
         />
       )}

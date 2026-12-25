@@ -1,5 +1,7 @@
 "use client"
 
+import { deliveryWorkspace } from "@/lib/delivery-workspace"
+import { EmptyState } from "@/components/ui-kit"
 import { Card } from "@/components/panelui/card"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
@@ -51,6 +53,7 @@ export default function PublishApplicationPage() {
   const [method, setMethod] = useState<"profile" | "existing" | "manual" | null>(null)
   const [template, setTemplate] = useState<ApplicationTemplate | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workspaceReady, setWorkspaceReady] = useState(false)
   const [workspaceId, setWorkspaceId] = useState("")
   const [profiles, setProfiles] = useState<ApprovedPublishingProfile[]>([])
   const [databasePassword, setDatabasePassword] = useState("")
@@ -123,18 +126,11 @@ export default function PublishApplicationPage() {
     api<ListResponse<Workspace>>("/api/v1/workspaces")
       .then(({ items }) => {
         if (!active) return
-        const allowed = items.filter(
-          (item) => item.role === "owner" || item.role === "deployer"
-        )
-        const preferred =
-          new URLSearchParams(window.location.search).get("workspaceId") ||
-          selectedWorkspaceId()
-        setWorkspaces(allowed)
-        setWorkspaceId(
-          allowed.find((item) => item.id === preferred)?.id ??
-            allowed[0]?.id ??
-            ""
-        )
+        const preferred = new URLSearchParams(window.location.search).get("workspaceId") || selectedWorkspaceId()
+        const { writable, id } = deliveryWorkspace(items, preferred)
+        setWorkspaces(writable)
+        setWorkspaceId(id)
+        setWorkspaceReady(true)
       })
       .catch((cause) => {
         if (active) setError(cause)
@@ -280,6 +276,14 @@ export default function PublishApplicationPage() {
     )
   if (workspaceId && !draft.ready)
     return <PublishingDraftNotice draft={draft} />
+  if (!workspaceId && error != null) return <ErrorNotice error={error} />
+  if (workspaceReady && !workspaceId) return workspaces.length ? (
+    <div className="max-w-md space-y-3">
+      <h1 className="text-xl font-semibold">Choose a publishing workspace</h1>
+      <p className="text-sm text-muted-foreground">The requested workspace is read-only or unavailable. Choose where to publish this application.</p>
+      <PanelSelect ariaLabel="Publishing workspace" value="" placeholder="Select workspace" items={workspaces.map(item => ({ value: item.id, label: item.name }))} onValueChange={setWorkspaceId} />
+    </div>
+  ) : <EmptyState title="No writable workspace" description="Ask a workspace owner for the deployer role before publishing." href="/" action="Back to overview" />
   if (!template) {
     const choose = (next: ApplicationTemplate) => {
       setMethod(null)
@@ -318,7 +322,7 @@ export default function PublishApplicationPage() {
           ]}
           footer={<>
             <Button variant="ghost" nativeButton={false} render={<Link href={workspaceId ? `/applications?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications"} />}>Cancel</Button>
-            <Button type="button" disabled={!picked} onClick={() => { if (picked) choose(picked) }}>{picked ? `Continue with ${picked.name}` : "Choose a template"}</Button>
+            <Button type="button" disabled={!picked || !workspaceId} onClick={() => { if (picked) choose(picked) }}>{picked ? `Continue with ${picked.name}` : "Choose a template"}</Button>
           </>}
         />
       </div>

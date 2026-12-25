@@ -1,5 +1,13 @@
 import type { Change, Plan, PlanRecord } from "./types.ts"
 
+/** Display only. The saved plan lifecycle still controls selection and approval. */
+export function planDisplayStatus(record: PlanRecord, now: number, pending = false): string {
+  const status = planReviewStatus(record, now)
+  if (status === "preview" && !pending) return "stale"
+  if (status === "current" && record.plan.changes.some(change => change.validationBlocked)) return "validation failed"
+  return status
+}
+
 /** Stored plan status does not change when its review deadline passes. */
 export function planReviewStatus(
   record: Pick<PlanRecord, "status" | "expiresAt">,
@@ -11,6 +19,7 @@ export function planReviewStatus(
 }
 
 export const riskLabels = {
+  blocked: "Needs attention",
   deletion: "Deletion",
   replacement: "Immutable field",
   ownership: "Ownership takeover",
@@ -79,6 +88,7 @@ export function immutablePaths(change: Change): string[] {
     "apps/v1/StatefulSet": [
       "/spec/selector",
       "/spec/serviceName",
+      "/spec/podManagementPolicy",
       "/spec/volumeClaimTemplates",
     ],
     "batch/v1/Job": ["/spec/selector", "/spec/template"],
@@ -132,6 +142,7 @@ export function makeEntry(
 ): ReviewEntry {
   const paths = immutablePaths(change),
     risks: Risk[] = []
+  if (!ignored && (change.validationBlocked || change.recreationBlocked || (change.recreationRequired && !change.recreation))) risks.push("blocked")
   if (!ignored && (change.kind === "delete" || change.recreation)) risks.push("deletion")
   if (!ignored && (paths.length || change.recreationRequired)) risks.push("replacement")
   if (!ignored && change.takeover) risks.push("ownership")

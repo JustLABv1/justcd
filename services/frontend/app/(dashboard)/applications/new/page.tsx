@@ -1,5 +1,9 @@
 "use client"
 
+import { selectedWorkspaceId } from "@/lib/publishing"
+import { deliveryWorkspace } from "@/lib/delivery-workspace"
+import { ConnectionNotice } from "@/components/applications/connection-notice"
+
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -10,7 +14,7 @@ import { Checkbox } from "@/components/panelui/checkbox"
 import { Label } from "@/components/panelui/label"
 import { Textarea } from "@/components/panelui/textarea"
 import { Disclosure } from "@/components/ui/collapsible"
-import { PageHeading } from "@/components/ui-kit"
+import { EmptyState, PageHeading } from "@/components/ui-kit"
 import { PanelCheckboxCard, PanelField, PanelKustomizeOptions, PanelSelect, PanelCheckboxRow, PanelWizard, PanelWizardFooter, ReviewGroup } from "@/components/applications/panel-wizard"
 import { useWizard } from "@/components/applications/wizard"
 import { ChoiceCards } from "@/components/panelui/choice-cards"
@@ -25,6 +29,8 @@ export default function NewApplicationPage() {
   const router = useRouter()
   const toast = useToast()
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [loadedWorkspace, setLoadedWorkspace] = useState("")
+  const [loadedCluster, setLoadedCluster] = useState("")
   const [clusters, setClusters] = useState<Cluster[]>([])
   const [workspaceId, setWorkspaceId] = useState("")
   const [clusterId, setClusterId] = useState("")
@@ -60,16 +66,17 @@ export default function NewApplicationPage() {
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
-    const queryWorkspace = query.get("workspaceId") ?? ""
+    const queryWorkspace = query.get("workspaceId") || selectedWorkspaceId()
     let active = true
     api<ListResponse<Workspace>>("/api/v1/workspaces").then((workspaceResult) => {
       if (!active) return
       if (query.get("revision")) setRevision(query.get("revision")!)
       if (query.get("manifestPath")) setManifestPath(query.get("manifestPath")!)
       if (query.get("name")) setName(query.get("name")!)
-      const writable = workspaceResult.items.filter((workspace) => workspace.role !== "viewer")
+      const { writable, id } = deliveryWorkspace(workspaceResult.items, queryWorkspace)
       setWorkspaces(writable)
-      setWorkspaceId(writable.find((workspace) => workspace.id === queryWorkspace)?.id ?? writable[0]?.id ?? "")
+      if (queryWorkspace && !id) setWorkspaceNotice("The requested workspace is unavailable or read-only. Choose a workspace where you can deploy.")
+      setWorkspaceId(id)
     }).catch((cause) => active && setError(cause)).finally(() => active && setLoading(false))
     return () => { active = false }
   }, [])
@@ -82,6 +89,7 @@ export default function NewApplicationPage() {
       api<ListResponse<Cluster>>(`/api/v1/clusters?workspaceId=${encodeURIComponent(workspaceId)}`),
     ]).then(([sourceList, clusterList]) => {
       if (!active) return
+      setLoadedWorkspace(workspaceId)
       setSources(sourceList.items)
       const preferredSource = new URLSearchParams(window.location.search).get("sourceId")
       setSourceId(sourceList.items.find(source => source.id === preferredSource)?.id ?? sourceList.items[0]?.id ?? "")
@@ -97,6 +105,7 @@ export default function NewApplicationPage() {
     let active = true
     api<ListResponse<NamespaceBinding>>(`/api/v1/clusters/${encodeURIComponent(clusterId)}/bindings?workspaceId=${encodeURIComponent(workspaceId)}`).then((result) => {
       if (!active) return
+      setLoadedCluster(clusterId)
       setBindings(result.items)
       setNamespaces((current) => current.filter((namespace) => result.items.some((item) => item.namespace === namespace)))
       setNamespaceHelmValues((current) => Object.fromEntries(Object.entries(current).filter(([namespace]) => result.items.some((item) => item.namespace === namespace))))
@@ -140,8 +149,8 @@ export default function NewApplicationPage() {
   const missingText = (field: NonNullable<typeof missing>["field"]) => missing?.field === field && stillMissing[field] ? <p role="alert" className="mt-2 text-sm text-destructive">{missing.message}</p> : null
 
   function missingSelection(step: number) {
-    const next = step === 1 ? (!workspaceId ? { field: "workspace" as const, message: "Choose a workspace." } : !sourceId ? { field: "source" as const, message: "Choose a Git source." } : null)
-      : step === 3 ? (!clusterId ? { field: "cluster" as const, message: "Choose a cluster." } : !namespaces.length ? { field: "namespaces" as const, message: "Select at least one namespace to deploy to." } : null) : null
+    const next = step === 1 ? (!workspaceId ? { field: "workspace" as const, message: "Choose a workspace." } : !sourceId ? { field: "source" as const, message: sources.length ? "Choose a Git source." : "A Git connection is required to continue." } : null)
+      : step === 3 ? (!clusterId ? { field: "cluster" as const, message: clusters.length ? "Choose a cluster." : "A cluster connection is required to continue." } : !namespaces.length ? { field: "namespaces" as const, message: "Select at least one namespace to deploy to." } : null) : null
     setMissing(next)
     if (next) window.setTimeout(() => document.getElementById(next.field === "namespaces" ? `new-app-ns-${bindings[0]?.namespace}` : next.field)?.focus(), 0)
     return !next
@@ -183,13 +192,16 @@ export default function NewApplicationPage() {
   const titles = ["Source", "Renderer", "Cluster & namespaces", "Sync policy", "Review"]
   const listHref = workspaceId ? `/applications?workspaceId=${encodeURIComponent(workspaceId)}` : "/applications"
 
+  if (!loading && !error && !workspaces.length) return <EmptyState title="No writable workspace" description="Create a workspace or ask a workspace owner for the deployer role." href="/" action="Back to overview" />
+
   return <>
     <PageHeading title="New application" description="Point JustCD at a Git revision and choose where it deploys. Nothing changes in the cluster until you review a plan." />
     <form className="min-w-0" onSubmit={submit} noValidate>
       <PanelWizard step={wizard.step} onStepChange={wizard.setStep} idPrefix="new-app" notice={<div ref={errorRef}>{error != null && <ErrorNotice error={error} />}</div>} steps={[
         { title: "Source", description: "The repository and revision this application deploys from.", summary: name ? `${name} @ ${revision}` : sourceName, content: <div className="grid min-w-0 gap-5 sm:grid-cols-2 [&>*]:min-w-0">
-          <PanelField label="Workspace" className="sm:col-span-2"><PanelSelect id="workspace" value={workspaceId} onValueChange={(value) => { if (value !== workspaceId && (sourceId || clusterId || namespaces.length)) setWorkspaceNotice("Git source, cluster and namespace selections were reset for the new workspace."); setWorkspaceId(value); setSourceId(""); setSources([]); setClusterId(""); setClusters([]); setBindings([]); setNamespaces([]); setNamespaceHelmValues({}); setNamespaceManifestPaths({}); setTargetManifestPath("") }} placeholder="Select workspace" items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} />{missingText("workspace")}</PanelField>
+          <PanelField label="Workspace" className="sm:col-span-2"><PanelSelect id="workspace" value={workspaceId} onValueChange={(value) => { if (value === workspaceId) return; setWorkspaceNotice(""); if (sourceId || clusterId || namespaces.length) setWorkspaceNotice("Git source, cluster and namespace selections were reset for the new workspace."); setLoadedWorkspace(""); setLoadedCluster(""); setWorkspaceId(value); setSourceId(""); setSources([]); setClusterId(""); setClusters([]); setBindings([]); setNamespaces([]); setNamespaceHelmValues({}); setNamespaceManifestPaths({}); setTargetManifestPath("") }} placeholder="Select workspace" items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} />{missingText("workspace")}</PanelField>
           <PanelField label="Git source" className="sm:col-span-2" hint={sources.find((source) => source.id === sourceId)?.repositoryUrl}><PanelSelect id="source" value={sourceId} onValueChange={(value) => { setSourceId(value); setWorkspaceNotice("") }} placeholder="Select source" items={sources.map((source) => ({ value: source.id, label: source.name, description: source.repositoryUrl }))} />{missingText("source")}</PanelField>
+          {workspaceId && loadedWorkspace === workspaceId && !sources.length && selectedWorkspace && <ConnectionNotice workspace={selectedWorkspace} kind="Git source" />}
           {workspaceNotice && <p role="status" className="text-sm text-muted-foreground sm:col-span-2">{workspaceNotice}</p>}
           <PanelField label="Application name" hint="Lowercase letters, numbers, dots and dashes."><Input id="name" placeholder="billing-api" value={name} onChange={(event) => setName(event.target.value)} required pattern="[a-z0-9](?:[a-z0-9.\-]{0,61}[a-z0-9])?" /></PanelField>
           <PanelField label="Git revision" hint="Branch, tag or commit. JustCD pins the reviewed SHA."><Input id="revision" placeholder="main" value={revision} onChange={(event) => setRevision(event.target.value)} required className="font-mono" /></PanelField>
@@ -206,9 +218,10 @@ export default function NewApplicationPage() {
           {renderer === "helm" && <div className="space-y-4 sm:col-span-2"><PanelField label="Helm values files" hint="One repository-relative YAML path per line. Later files override earlier files."><Textarea id="helm-values-files" value={helmValuesFiles} onChange={(event) => setHelmValuesFiles(event.target.value)} placeholder={"values/common.yaml\nvalues/production.yaml"} className="font-mono text-xs" /></PanelField><PanelField label="Helm values overrides" hint="Optional JustCD values applied after the Git files."><Textarea id="helm-values-yaml" value={helmValuesYaml} onChange={(event) => setHelmValuesYaml(event.target.value)} placeholder={"agent:\n  logLevel: info"} className="min-h-32 font-mono text-xs" spellCheck={false} /></PanelField></div>}
         </div> },
         { title: "Cluster & namespaces", description: "Where it deploys. Only namespaces this workspace may use on the cluster are offered.", summary: clusterName ? `${clusterName}${namespaces.length ? ` · ${namespaces.length} namespace${namespaces.length === 1 ? "" : "s"}` : ""}` : undefined, content: <div className="space-y-5">
-          <PanelField label="Cluster"><PanelSelect id="cluster" value={clusterId} onValueChange={(value) => { if (value !== clusterId && namespaces.length) setClusterNotice("Namespace selections were reset for the new cluster."); else setClusterNotice(""); setClusterId(value); setNamespaces([]); setNamespaceHelmValues({}); setNamespaceManifestPaths({}); setTargetManifestPath("") }} placeholder="Select cluster" items={clusters.map((cluster) => ({ value: cluster.id, label: cluster.name, description: cluster.apiServer }))} />{missingText("cluster")}</PanelField>
+          <PanelField label="Cluster"><PanelSelect id="cluster" value={clusterId} onValueChange={(value) => { if (value === clusterId) return; if (namespaces.length) setClusterNotice("Namespace selections were reset for the new cluster."); else setClusterNotice(""); setLoadedCluster(""); setBindings([]); setClusterId(value); setNamespaces([]); setNamespaceHelmValues({}); setNamespaceManifestPaths({}); setTargetManifestPath("") }} placeholder="Select cluster" items={clusters.map((cluster) => ({ value: cluster.id, label: cluster.name, description: cluster.apiServer }))} />{missingText("cluster")}</PanelField>
+          {workspaceId && loadedWorkspace === workspaceId && !clusters.length && selectedWorkspace && <ConnectionNotice workspace={selectedWorkspace} kind="cluster" />}
           {clusterNotice && <p role="status" className="text-sm text-muted-foreground">{clusterNotice}</p>}
-          <div role="group" aria-labelledby="new-app-namespaces-label" aria-invalid={(missing?.field === "namespaces" && stillMissing.namespaces) || undefined}><div className="mb-2 flex items-baseline justify-between gap-3"><p id="new-app-namespaces-label" className="text-sm font-medium">Namespaces</p>{bindings.length > 0 && <span className="text-xs text-muted-foreground">{namespaces.length} of {bindings.length} selected</span>}</div>{bindings.length ? <div className="grid gap-2 sm:grid-cols-2">{bindings.map((binding) => { const checked = namespaces.includes(binding.namespace); const toggle = (checked: boolean) => {
+          <div role="group" aria-labelledby="new-app-namespaces-label" aria-invalid={(missing?.field === "namespaces" && stillMissing.namespaces) || undefined}><div className="mb-2 flex items-baseline justify-between gap-3"><p id="new-app-namespaces-label" className="text-sm font-medium">Namespaces</p>{bindings.length > 0 && <span className="text-xs text-muted-foreground">{namespaces.length} of {bindings.length} selected</span>}</div>{!clusterId ? <p className="text-sm text-muted-foreground">Choose a cluster to see available namespaces.</p> : loadedCluster !== clusterId ? <p role="status" className="text-sm text-muted-foreground">{error ? "Namespace access could not be loaded." : "Loading namespace access…"}</p> : bindings.length ? <div className="grid gap-2 sm:grid-cols-2">{bindings.map((binding) => { const checked = namespaces.includes(binding.namespace); const toggle = (checked: boolean) => {
             if (checked) {
               setNamespaces((current) => [...current, binding.namespace])
               setNamespaceHelmValues((current) => ({ ...current, [binding.namespace]: current[binding.namespace] ?? { files: [], yaml: "" } }))
@@ -218,7 +231,7 @@ export default function NewApplicationPage() {
               setNamespaceHelmValues((current) => { const next = { ...current }; delete next[binding.namespace]; return next })
               setNamespaceManifestPaths((current) => { const next = { ...current }; delete next[binding.namespace]; return next })
             }
-          }; return <Label key={binding.namespace} htmlFor={`new-app-ns-${binding.namespace}`} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/40 ${checked ? "border-foreground/30 bg-muted/40" : ""}`}><Checkbox id={`new-app-ns-${binding.namespace}`} checked={checked} onCheckedChange={(next) => toggle(next === true)} /><span className="min-w-0 flex-1 truncate font-mono text-sm">{binding.namespace}</span><span className="shrink-0 text-xs text-muted-foreground">{binding.credentialId ? "own credential" : "default credential"}</span></Label> })}</div> : <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground"><span>This workspace has no namespace access on this cluster yet.{selectedWorkspace?.role === "owner" && " Add one below."}</span>{selectedWorkspace?.role !== "owner" && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/workspaces/${workspaceId}/connections/namespaces`} />}>Grant namespace access</Button>}</div>}{clusterId && (selectedWorkspace?.role === "owner"
+          }; return <Label key={binding.namespace} htmlFor={`new-app-ns-${binding.namespace}`} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/40 ${checked ? "border-foreground/30 bg-muted/40" : ""}`}><Checkbox id={`new-app-ns-${binding.namespace}`} checked={checked} onCheckedChange={(next) => toggle(next === true)} /><span className="min-w-0 flex-1 truncate font-mono text-sm">{binding.namespace}</span><span className="shrink-0 text-xs text-muted-foreground">{binding.credentialId ? "own credential" : "default credential"}</span></Label> })}</div> : <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground"><span>This workspace has no namespace access on this cluster yet.{selectedWorkspace?.role === "owner" && " Add one below."}</span>{selectedWorkspace?.role !== "owner" && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/workspaces/${workspaceId}/connections/namespaces`} />}>View namespace access</Button>}</div>}{clusterId && loadedCluster === clusterId && (selectedWorkspace?.role === "owner"
             ? <div className="mt-3 space-y-1.5">
               <div className="flex gap-2">
                 <Input aria-label="New namespace" placeholder="new-namespace" value={newNamespace} onChange={(event) => { setNewNamespace(event.target.value); setNamespaceAddError("") }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addNamespace() } }} className="font-mono" aria-invalid={namespaceAddError ? true : undefined} />

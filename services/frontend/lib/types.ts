@@ -471,6 +471,8 @@ export type OwnershipConflict = {
 
 export type RecreationSelection = { identity: Identity; propagationPolicy: "Orphan" | "Foreground" | "Background" }
 export type Change = {
+  origin?: "git" | "drift" | "both" | "missing" | "new" | "removed"
+  validationBlocked?: string
   recreationRequired?: boolean
   recreationBlocked?: string
   recreation?: { propagationPolicy: RecreationSelection["propagationPolicy"]; dependencies?: { kind: string; name: string; uid: string; owners: unknown }[] }
@@ -527,6 +529,7 @@ export type PolicyEvaluation = {
 }
 
 export type Plan = {
+  namespaceCreations?: Identity[]
   policyEvaluation?: PolicyEvaluation
   approvalReasons?: ApprovalReason[]
   applicationId: string
@@ -593,6 +596,7 @@ export type PlanApprovalSummary = {
 }
 
 export type PlanRecord = {
+  partialExclusions?: Identity[]
   id: string
   plan: Plan
   trigger?: { sourceKey: string; provider: string; deliveryId: string; ref: string; reportedCommit: string }

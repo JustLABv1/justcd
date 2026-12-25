@@ -11,6 +11,7 @@ import (
 
 	"github.com/justlab/justcd/services/backend/internal/core"
 	"github.com/justlab/justcd/services/backend/internal/render"
+	"github.com/justlab/justcd/services/backend/internal/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -37,7 +38,7 @@ func immutableStatefulSetUpdate(id core.Identity, err error) bool {
 	// Match Kubernetes' specific immutable StatefulSet validation, not unrelated
 	// admission errors or schema failures, which must continue failing closed.
 	for _, cause := range status.Status().Details.Causes {
-		if cause.Field == "spec" && cause.Type == metav1.CauseType("FieldValueForbidden") && strings.Contains(cause.Message, "updates to statefulset spec for fields other than") {
+		if cause.Field == "spec" && cause.Type == metav1.CauseType("FieldValueForbidden") && strings.Contains(strings.Join(strings.Fields(strings.ToLower(cause.Message)), " "), "updates to statefulset spec for fields other than") {
 			return true
 		}
 	}
@@ -462,3 +463,82 @@ func recreationPlanBlocked(id core.Identity, reason string) error {
 type recreationDependencyError struct{ reason string }
 
 func (e *recreationDependencyError) Error() string { return e.reason }
+
+// InspectRecreation only reads identities from the reviewed operation.
+func (s *Service) InspectRecreation(ctx context.Context, app store.Application, change core.Change) ([]string, error) {
+	id := change.Identity
+	if id.ClusterID != app.ClusterID || id.Kind != "StatefulSet" || id.APIVersion != "apps/v1" || change.Recreation == nil {
+		return nil, errors.New("invalid recovery target")
+	}
+	input, err := s.loadPlanInput(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	client, err := clientFor(input, id)
+	if err != nil {
+		return nil, err
+	}
+	return inspectRecreation(ctx, client.Dynamic, change)
+}
+
+func inspectRecreation(ctx context.Context, client dynamic.Interface, change core.Change) ([]string, error) {
+	id := change.Identity
+	rc := client.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}).Namespace(id.Namespace)
+	current, err := rc.Get(ctx, id.Name, metav1.GetOptions{})
+	var summary string
+	switch {
+	case apierrors.IsNotFound(err):
+		summary = "Controller absent. Verify retained claims before reviewing a fresh create or restoring the checkpoint."
+	case err != nil:
+		return nil, err
+	case current.GetDeletionTimestamp() != nil:
+		summary = "Controller terminating. Resolve deletion before starting another sync."
+	case string(current.GetUID()) == change.LiveUID:
+		summary = "Original controller present. Check its rollout and build a fresh plan."
+	default:
+		summary = "A different controller is present. Verify ownership and rollout before any further changes."
+	}
+	report := []string{id.Namespace + "/" + id.Name + " — " + summary}
+	for _, dep := range change.Recreation.Dependencies {
+		gvr, ok := recreationResources[dep.Kind]
+		if !ok {
+			return nil, errors.New("unknown dependent")
+		}
+		obj, err := client.Resource(gvr).Namespace(id.Namespace).Get(ctx, dep.Name, metav1.GetOptions{})
+		state := "same UID"
+		switch {
+		case apierrors.IsNotFound(err):
+			state = "missing"
+		case err != nil:
+			return nil, err
+		case obj.GetDeletionTimestamp() != nil:
+			state = "terminating"
+		case string(obj.GetUID()) != dep.UID:
+			state = "replaced"
+		case dep.Kind != "PersistentVolumeClaim":
+			owner := metav1.GetControllerOf(obj)
+			switch {
+			case owner == nil:
+				state = "orphaned"
+			case current != nil && owner.UID == current.GetUID():
+				state = "owned by current controller"
+			default:
+				state = "owned by another controller"
+			}
+		case len(obj.GetOwnerReferences()) > 0:
+			state = "verify claim owner references"
+		}
+		if dep.Kind == "PersistentVolumeClaim" {
+			switch state {
+			case "missing":
+				state += " — stop and verify backups before provisioning a new claim"
+			case "terminating":
+				state += " — check retention and storage recovery immediately"
+			case "replaced":
+				state += " — verify the bound volume and its data before restoring workloads"
+			}
+		}
+		report = append(report, dep.Kind+" "+dep.Name+" — "+state)
+	}
+	return report, nil
+}

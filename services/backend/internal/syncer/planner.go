@@ -204,6 +204,7 @@ func (e *OwnershipConflicts) Unwrap() error {
 }
 
 type planInput struct {
+	ReadOnlyPreview    bool
 	Application        store.Application
 	Cluster            store.Cluster
 	Bindings           []core.Binding
@@ -526,7 +527,7 @@ type planResult struct {
 }
 
 func (s *Service) calculatePlan(ctx context.Context, app store.Application, selection core.PlanSelection) (planResult, error) {
-	plan, desired, input, err := s.calculatePlanInput(ctx, app, selection)
+	plan, desired, input, err := s.calculatePlanInput(ctx, app, selection, false)
 	if err != nil {
 		return planResult{}, err
 	}
@@ -538,7 +539,14 @@ func (s *Service) calculatePlan(ctx context.Context, app store.Application, sele
 	return planResult{plan: plan, desired: desired, basis: basis, live: input.Live}, nil
 }
 
-func (s *Service) calculatePlanInput(ctx context.Context, app store.Application, selection core.PlanSelection) (core.Plan, []core.Resource, planInput, error) {
+// PreviewPlan never supersedes a reviewed plan or bootstraps a project.
+func (s *Service) PreviewPlan(ctx context.Context, app store.Application) (store.PlanRecord, error) {
+	plan, desired, _, err := s.calculatePlanInput(ctx, app, core.PlanSelection{}, true)
+	now := time.Now().UTC()
+	return store.PlanRecord{ID: store.NewID(), Plan: plan, Desired: desired, Status: "preview", CreatedAt: now, ExpiresAt: now}, err
+}
+
+func (s *Service) calculatePlanInput(ctx context.Context, app store.Application, selection core.PlanSelection, preview bool) (core.Plan, []core.Resource, planInput, error) {
 	ctx, span := otel.Tracer("justcd/planner").Start(ctx, "plan.calculate")
 	defer span.End()
 	span.SetAttributes(attribute.String("application.id", app.ID), attribute.String("renderer", app.Renderer))
@@ -572,6 +580,7 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	if err != nil {
 		return core.Plan{}, nil, planInput{}, &planStageError{stage: "cluster", err: err}
 	}
+	input.ReadOnlyPreview = preview
 	input.IgnoreRules = rules
 	input.IgnoreSelectors = selectors
 	input.Selection = selection
@@ -606,6 +615,9 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	// workload access until the namespace exists. OpenShift project requests
 	// bootstrap requester access; ordinary Kubernetes creation stays dry-run.
 	input.AuthorizeNamespaceBootstrap = func(ctx context.Context) error {
+		if preview {
+			return errors.New("read-only preview cannot bootstrap an OpenShift project; check again after the operation finishes")
+		}
 		_, _, err := s.Store.ReviewByPreviewApplication(ctx, app.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -624,7 +636,13 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 	for _, namespace := range prerequisites.NamespaceCreations {
 		input.MissingNamespaces[namespace.Name] = true
 	}
-	live, changedIgnoredFields, err := s.liveSnapshot(ctx, input, desired)
+	managed, err := s.Store.ManagedResources(ctx, app.ID)
+	if err != nil {
+		return core.Plan{}, nil, planInput{}, err
+	}
+	snapshotCtx, finishSnapshot := s.beginStage(ctx, stageLiveSnapshot)
+	live, changedIgnoredFields, err := s.snapshotManagedResources(snapshotCtx, input, desired, managed)
+	finishSnapshot()
 	if err != nil {
 		return core.Plan{}, nil, planInput{}, &planStageError{stage: "cluster", err: err}
 	}
@@ -633,15 +651,15 @@ func (s *Service) calculatePlanInput(ctx context.Context, app store.Application,
 		observability.MarkError(span, err)
 		return core.Plan{}, nil, planInput{}, err
 	}
-	managed, err := s.Store.ManagedResources(ctx, app.ID)
-	if err != nil {
-		return core.Plan{}, nil, planInput{}, err
-	}
 	previousByKey := make(map[string][]byte, len(managed))
 	for _, resource := range managed {
 		previousByKey[resource.Identity.Key()] = resource.Manifest
 	}
 	for index := range plan.Changes {
+		c := &plan.Changes[index]
+		if len(ignoredPathsFor(input, c.Identity)) == 0 {
+			c.Origin = changeOrigin(*c, previousByKey[c.Identity.Key()])
+		}
 		if plan.Changes[index].Kind == core.Update {
 			plan.Changes[index].Before, plan.Changes[index].After, err = render.ComparisonManifests(plan.Changes[index].Before, plan.Changes[index].After, previousByKey[plan.Changes[index].Identity.Key()])
 			if err != nil {
@@ -1254,6 +1272,10 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.snapshotManagedResources(ctx, input, desired, managed)
+}
+
+func (s *Service) snapshotManagedResources(ctx context.Context, input planInput, desired []core.Resource, managed []store.ManagedResource) ([]core.Resource, map[string][]string, error) {
 	identities := map[string]core.Identity{}
 	desiredIndex := map[string]int{}
 	managedByKey := map[string]store.ManagedResource{}
@@ -1305,17 +1327,25 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 	liveByKey := map[string]core.Resource{}
 	changedIgnoredFields := map[string][]string{}
 	conflicts := make([]*OwnershipConflict, 0)
+	recordAbsent := func(identity core.Identity) error {
+		input.Live.setAbsent(identity.Key())
+		if _, tracked := managedByKey[identity.Key()]; !tracked {
+			return nil
+		}
+		delete(managedByKey, identity.Key())
+		// Absence can be temporary between the DELETE and CREATE of a replacement.
+		if input.ReadOnlyPreview {
+			return nil
+		}
+		return s.Store.DeleteManagedResource(ctx, input.Application.ID, identity)
+	}
 	for _, key := range keys {
 		identity := identities[key]
 		if identity.Namespace != "" && input.MissingNamespaces[identity.Namespace] {
 			// A missing namespace contains no live workloads. Match the normal
 			// NotFound bookkeeping without issuing a potentially forbidden read.
-			input.Live.setAbsent(identity.Key())
-			if _, tracked := managedByKey[identity.Key()]; tracked {
-				if err := s.Store.DeleteManagedResource(ctx, input.Application.ID, identity); err != nil {
-					return nil, nil, err
-				}
-				delete(managedByKey, identity.Key())
+			if err := recordAbsent(identity); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}
@@ -1348,12 +1378,8 @@ func (s *Service) liveSnapshot(ctx context.Context, input planInput, desired []c
 			object, err = resourceInterface.Get(ctx, identity.Name, v1.GetOptions{})
 		}
 		if apierrors.IsNotFound(err) {
-			input.Live.setAbsent(identity.Key())
-			if _, tracked := managedByKey[identity.Key()]; tracked {
-				if err := s.Store.DeleteManagedResource(ctx, input.Application.ID, identity); err != nil {
-					return nil, nil, err
-				}
-				delete(managedByKey, identity.Key())
+			if err := recordAbsent(identity); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}

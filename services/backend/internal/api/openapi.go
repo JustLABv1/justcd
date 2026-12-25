@@ -533,6 +533,19 @@ paths:
         '400': { description: Invalid policy }
         '403': { description: Owner role and CSRF required }
         '409': { description: Application policy is managed by Git }
+  /operations/{operationID}/recovery:
+    parameters:
+      - { name: operationID, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Inspect an interrupted StatefulSet replacement and its reviewed dependents
+      responses:
+        '200':
+          description: Live recovery observations, controller first
+          content:
+            application/json:
+              schema: { type: array, items: { type: string } }
+        '404': { description: No interrupted replacement found }
+        '502': { description: Cluster inspection failed }
   /operations/{operationID}/schedule-override:
     parameters:
       - { name: operationID, in: path, required: true, schema: { type: string } }
@@ -552,6 +565,24 @@ paths:
         '200': { description: Updated queued operation }
         '403': { description: Owner role and CSRF required }
         '409': { description: Operation is no longer queued or reason is empty }
+  /operations/{operationID}/replace:
+    parameters:
+      - { name: operationID, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Atomically retire a scheduled sync and save an updated plan for fresh review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [previewDigest]
+              properties:
+                previewDigest: { type: string }
+      responses:
+        '201': { description: New review plan without prior approvals }
+        '409': { description: Queue or preview changed }
+        '422': { description: Plan calculation failed }
   /operations/{operationID}/cancel:
     parameters:
       - { name: operationID, in: path, required: true, schema: { type: string } }
@@ -1161,13 +1192,17 @@ paths:
     post:
       summary: Queue plan generation without waiting for Git or Kubernetes
       parameters:
+        - in: query
+          name: preview
+          schema: { type: boolean }
+          description: Return a read-only diff without replacing the review plan. Also used automatically during an active sync.
         - in: header
           name: Idempotency-Key
           schema: { type: string, maxLength: 128 }
           description: Retrying the same request returns its original task. Concurrent equivalent requests share active work.
       responses:
         '202':
-          description: Durable background task. Poll its Location or /tasks/{taskID}; a successful result contains the immutable review plan and a failed result contains the structured API error.
+          description: Durable background task. Poll its Location or /tasks/{taskID}; a successful result contains the immutable review plan or a read-only preview and a failed result contains the structured API error.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BackgroundTask' }
@@ -1547,6 +1582,15 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BackgroundTask' }
         '404': { description: Task does not exist or belongs to another user }
+  /plans/{planID}/preflight:
+    parameters:
+      - { name: planID, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Re-render a current sync plan and dry-run Kubernetes writes
+      responses:
+        '200': { description: Check timestamp and resource findings }
+        '409': { description: Plan changed or no longer current }
+        '422': { description: Preflight failed }
   /plans/{planID}/apply:
     post:
       summary: Recheck plan freshness and enqueue changes after required approvals

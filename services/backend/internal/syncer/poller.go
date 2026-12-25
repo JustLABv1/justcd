@@ -161,6 +161,10 @@ func (s *Service) reconcileApplication(parent context.Context, logger *slog.Logg
 		}
 		return
 	}
+	if err := record.Plan.ValidateChanges(); err != nil {
+		logger.InfoContext(ctx, "automatic sync blocked by plan validation", "applicationId", app.ID, "planId", record.ID)
+		return
+	}
 	if record.Plan.RequiresApproval {
 		logger.InfoContext(ctx, "automatic JustCD sync requires approval", "applicationId", app.ID, "planId", record.ID, "changes", len(record.Plan.Changes))
 		return

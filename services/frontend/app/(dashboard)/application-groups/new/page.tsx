@@ -1,5 +1,9 @@
 "use client"
 
+import { selectedWorkspaceId } from "@/lib/publishing"
+import { deliveryWorkspace } from "@/lib/delivery-workspace"
+import { ConnectionNotice } from "@/components/applications/connection-notice"
+
 import { Section } from "@/components/section"
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
@@ -13,7 +17,7 @@ import { Add01Icon, ArrowLeft01Icon, Delete02Icon } from "@hugeicons/core-free-i
 import { FormSelect } from "@/components/form-select"
 import { Input } from "@/components/panelui/input"
 import { Textarea } from "@/components/panelui/textarea"
-import { CheckboxCard, FormField, PageHeading } from "@/components/ui-kit"
+import { CheckboxCard, EmptyState, FormField, PageHeading } from "@/components/ui-kit"
 import { KustomizeOptions } from "@/components/applications/kustomize-options"
 import { SummaryList, Wizard, WizardFooter, useWizard } from "@/components/applications/wizard"
 import { ErrorNotice } from "@/components/workspace-ui"
@@ -44,6 +48,7 @@ export default function NewApplicationGroupPage() {
   const [clusters, setClusters] = useState<Cluster[]>([])
   const [sources, setSources] = useState<GitSource[]>([])
   const [bindingsByCluster, setBindingsByCluster] = useState<Record<string, NamespaceBinding[]>>({})
+  const [loadedWorkspace, setLoadedWorkspace] = useState("")
   const [workspaceId, setWorkspaceId] = useState("")
   const [sourceId, setSourceId] = useState("")
   const [name, setName] = useState("")
@@ -68,14 +73,15 @@ export default function NewApplicationGroupPage() {
   useEffect(() => { if (error) errorRef.current?.scrollIntoView({ block: "nearest" }) }, [error])
 
   useEffect(() => {
-    const queryWorkspace = new URLSearchParams(window.location.search).get("workspaceId") ?? ""
+    const queryWorkspace = new URLSearchParams(window.location.search).get("workspaceId") || selectedWorkspaceId()
     let active = true
     api<ListResponse<Workspace>>("/api/v1/workspaces")
       .then((workspaceResult) => {
         if (!active) return
-        const writable = workspaceResult.items.filter((workspace) => workspace.role !== "viewer")
+        const { writable, id } = deliveryWorkspace(workspaceResult.items, queryWorkspace)
         setWorkspaces(writable)
-        setWorkspaceId(writable.find((workspace) => workspace.id === queryWorkspace)?.id ?? writable[0]?.id ?? "")
+        if (queryWorkspace && !id) setWorkspaceNotice("The requested workspace is unavailable or read-only. Choose a workspace where you can deploy.")
+        setWorkspaceId(id)
       })
       .catch((cause) => active && setError(cause))
       .finally(() => active && setLoading(false))
@@ -90,6 +96,7 @@ export default function NewApplicationGroupPage() {
       api<ListResponse<Cluster>>("/api/v1/clusters?workspaceId=" + encodeURIComponent(workspaceId)),
     ]).then(([sourceList, clusterList]) => {
       if (!active) return
+      setLoadedWorkspace(workspaceId)
       setSources(sourceList.items)
       setSourceId(sourceList.items[0]?.id ?? "")
       setClusters(clusterList.items)
@@ -121,8 +128,8 @@ export default function NewApplicationGroupPage() {
   const selectedWorkspace = useMemo(() => workspaces.find((workspace) => workspace.id === workspaceId), [workspaces, workspaceId])
 
   function missingSelection(step: number) {
-    const missing = step === 1 ? (!workspaceId ? "Choose a workspace." : !sourceId ? "Choose a Git source." : "")
-      : step === 3 ? (targets.some((target) => !target.clusterId) ? "Choose a cluster for every target." : targets.some((target) => !target.namespaces.length) ? "Select at least one namespace for every target." : "") : ""
+    const missing = step === 1 ? (!workspaceId ? "Choose a workspace." : !sourceId ? (sources.length ? "Choose a Git source." : "A Git connection is required to continue.") : "")
+      : step === 3 ? (targets.some((target) => !target.clusterId) ? (clusters.length ? "Choose a cluster for every target." : "A cluster connection is required to continue.") : targets.some((target) => !target.namespaces.length) ? "Select at least one namespace for every target." : "") : ""
     if (missing) setError(new Error(missing))
     return !missing
   }
@@ -169,6 +176,7 @@ export default function NewApplicationGroupPage() {
     }
   }
 
+  if (!loading && !error && !workspaces.length) return <EmptyState title="No writable workspace" description="Create a workspace or ask a workspace owner for the deployer role." href="/" action="Back to overview" />
   const rendererLabel = renderer === "helm" ? "Helm" : "Kustomize"
   const sourceName = sources.find((source) => source.id === sourceId)?.name ?? sourceId
 
@@ -178,8 +186,9 @@ export default function NewApplicationGroupPage() {
     <form className="max-w-4xl space-y-5" onSubmit={submit} noValidate>
       <Wizard step={wizard.step} onStepChange={wizard.setStep} idPrefix="new-group" steps={[
         { title: "Source", content: <Section title="Shared source" description="Targets share a Git source and revision."><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FormField label="Workspace" htmlFor="group-workspace"><FormSelect id="group-workspace" value={workspaceId} onValueChange={(value) => { if (value !== workspaceId && (sourceId || targets.some((target) => target.clusterId || target.namespaces.length))) setWorkspaceNotice("Git source, cluster and namespace selections were reset for the new workspace."); setWorkspaceId(value); setSourceId(""); setSources([]); setClusters([]); setBindingsByCluster({}); setTargets((current) => current.map((target) => ({ ...target, clusterId: "", namespaces: [], namespaceValues: {} }))) }} placeholder="Select workspace" required items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} /></FormField>
+          <FormField label="Workspace" htmlFor="group-workspace"><FormSelect id="group-workspace" value={workspaceId} onValueChange={(value) => { if (value === workspaceId) return; setWorkspaceNotice(""); if (sourceId || targets.some((target) => target.clusterId || target.namespaces.length)) setWorkspaceNotice("Git source, cluster and namespace selections were reset for the new workspace."); setLoadedWorkspace(""); setWorkspaceId(value); setSourceId(""); setSources([]); setClusters([]); setBindingsByCluster({}); setTargets((current) => current.map((target) => ({ ...target, clusterId: "", namespaces: [], namespaceValues: {} }))) }} placeholder="Select workspace" required items={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} /></FormField>
           <FormField label="Git source" htmlFor="group-source"><FormSelect id="group-source" value={sourceId} onValueChange={(value) => { setSourceId(value); setWorkspaceNotice("") }} placeholder="Select source" required items={sources.map((source) => ({ value: source.id, label: source.name + " · " + source.repositoryUrl }))} /></FormField>
+          {selectedWorkspace && loadedWorkspace === workspaceId && !sources.length && <ConnectionNotice workspace={selectedWorkspace} kind="Git source" />}
           {workspaceNotice && <p role="status" className="text-sm text-muted-foreground sm:col-span-2">{workspaceNotice}</p>}
           <FormField label="Group name" htmlFor="group-name" hint="A stable name for this set of deployments."><Input id="group-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="monitoring-agent" required pattern="[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?" /></FormField>
           <FormField label="Git revision" htmlFor="group-revision" hint="Branch, tag, or commit; JustCD pins the reviewed commit SHA."><Input id="group-revision" value={revision} onChange={(event) => setRevision(event.target.value)} required /></FormField>
@@ -198,6 +207,7 @@ export default function NewApplicationGroupPage() {
           </div></Section>}
         </> },
         { title: "Targets", content: <Section title="Deployment targets" description="Each cluster becomes one JustCD application that can render into several selected namespaces." action={<Button type="button" size="sm" variant="outline" onClick={() => setTargets((current) => [...current, { ...firstTarget, id: "target-" + Date.now(), clusterId: clusters.find((cluster) => !current.some((target) => target.clusterId === cluster.id))?.id ?? "" }])} disabled={targets.length >= clusters.length}><HugeiconsIcon icon={Add01Icon} strokeWidth={1.8} aria-hidden="true" />Add target</Button>}>
+          {selectedWorkspace && loadedWorkspace === workspaceId && !clusters.length && <ConnectionNotice workspace={selectedWorkspace} kind="cluster" />}
           <div className="space-y-8">
             {targets.map((target, index) => <section key={target.id} aria-label={`Target ${index + 1}`} className="space-y-4">
               <div className="flex items-start justify-between gap-3"><h3 className="min-w-0 break-words text-sm font-semibold">Target {index + 1}{target.name && <span className="font-normal text-muted-foreground"> · {target.name}</span>}</h3>{targets.length > 1 && <Button type="button" size="icon" variant="ghost" aria-label={`Remove target ${target.name || index + 1}`} onClick={() => setTargets((current) => current.filter((item) => item.id !== target.id))}><HugeiconsIcon icon={Delete02Icon} strokeWidth={1.8} aria-hidden="true" /></Button>}</div>

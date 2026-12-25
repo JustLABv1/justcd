@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/justlab/justcd/services/backend/internal/core"
 	"github.com/justlab/justcd/services/backend/internal/scm"
 	"github.com/justlab/justcd/services/backend/internal/store"
 )
@@ -103,5 +104,24 @@ func TestReviewCommentErrorChangesAreReported(t *testing.T) {
 	next, _, _ := reviewComment(review, "Preview failed", "https://justcd.example/review")
 	if key == next {
 		t.Fatal("changed error must update summary")
+	}
+}
+
+func TestReviewBlocksInvalidUpdatesAndCachedSuccess(t *testing.T) {
+	review := store.PullRequestReview{HeadSHA: "abc"}
+	plan := core.Plan{Revision: "abc", Changes: []core.Change{{ValidationBlocked: "private admission details"}}}
+	review.Plan, _ = json.Marshal(planView{Plan: plan})
+	if cachedReviewValid(review) {
+		t.Fatal("cached invalid plan reported success")
+	}
+	setReviewPlanPhase(&review, plan)
+	if review.Phase != "blocked" || strings.Contains(review.Error, "private") {
+		t.Fatal(review.Phase, review.Error)
+	}
+	plan.Changes = nil
+	plan.Ignored = []core.Change{{ValidationBlocked: "excluded"}}
+	setReviewPlanPhase(&review, plan)
+	if review.Phase != "planned" || review.Error != "" {
+		t.Fatal(review.Phase, review.Error)
 	}
 }

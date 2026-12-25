@@ -65,13 +65,8 @@ func (s *Service) ApplyWithApprovals(ctx context.Context, planID, actorID string
 	if err := s.Store.CheckPlanGuardrails(ctx, record.ID); err != nil {
 		return store.Operation{}, err
 	}
-	for _, change := range record.Plan.Changes {
-		if change.RecreationRequired && change.Recreation == nil {
-			return store.Operation{}, errors.New("select a StatefulSet recreation policy or exclude the update before applying")
-		}
-		if change.RecreationBlocked != "" {
-			return store.Operation{}, errors.New(change.RecreationBlocked)
-		}
+	if err := record.Plan.ValidateChanges(); err != nil {
+		return store.Operation{}, err
 	}
 	required := core.RequiredApprovalCount(record.Plan)
 	if required > 0 {
@@ -455,7 +450,8 @@ func (s *Service) executeQueuedOperation(ctx context.Context, operation store.Op
 					r.MutationApplied = r.MutationApplied || applied
 				}
 			}
-			if !applied && time.Since(lastProgressWrite) < progressWriteInterval {
+			// Persist intent before DELETE, even if the worker dies before the response.
+			if !applied && stage != "deleting_statefulset" && time.Since(lastProgressWrite) < progressWriteInterval {
 				return nil
 			}
 			return writeProgress()
@@ -813,6 +809,9 @@ func (s *Service) applyResource(ctx context.Context, input planInput, applicatio
 			return fmt.Errorf("recheck create target %s %s/%s: %w", resource.Identity.Kind, resource.Identity.Namespace, resource.Identity.Name, err)
 		}
 	} else if change.Kind == core.Update {
+		if change.ValidationBlocked != "" {
+			return errors.New(change.ValidationBlocked)
+		}
 		if change.RecreationRequired && change.Recreation == nil {
 			return errors.New("StatefulSet recreation policy is required")
 		}

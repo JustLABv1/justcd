@@ -105,7 +105,7 @@ func (s *Server) processRepositoryPRReview(ctx context.Context, c store.SourceCo
 		result.Phase = "pending"
 		result.Error = "Waiting for repository discovery to validate the new commit"
 	} else if v.Mode == "review-only" {
-		if review.Phase != "planned" || review.ProcessedSHA != review.HeadSHA {
+		if review.Phase != "planned" || review.ProcessedSHA != review.HeadSHA || !cachedReviewValid(review) {
 			plan, _, e := s.Syncer.CalculatePlanWithSelection(ctx, app, core.PlanSelection{})
 			if e != nil {
 				result.Phase = "failed"
@@ -115,7 +115,7 @@ func (s *Server) processRepositoryPRReview(ctx context.Context, c store.SourceCo
 				result.Error = "PR head changed while planning"
 			} else {
 				result.Plan, _ = json.Marshal(toPlanView(store.PlanRecord{ID: review.ID, Plan: plan, Status: "review-only", CreatedAt: time.Now().UTC()}))
-				result.Phase = "planned"
+				setReviewPlanPhase(&result, plan)
 			}
 		}
 	} else if review.ProcessedSHA == review.HeadSHA && !s.reviewPlanNeedsRefresh(ctx, review) && (review.Phase == "approval_required" || review.Phase == "syncing" || review.Phase == "ready" || review.Phase == "degraded") {

@@ -127,6 +127,16 @@ func (p OperationProgress) MarshalJSON() ([]byte, error) {
 // Normalize terminal results from older executors and crash recovery on reads.
 func (o *Operation) NormalizeProgress() {
 	if o.Status == "failed" || o.Status == "cancelled" {
+		// A lost worker cannot record recreationFailure. Reconstruct the
+		// uncertainty from the last durable step, including older throttled runs.
+		if o.Status == "failed" && o.ErrorCode == "operation.interrupted" {
+			for i := range o.Progress.Resources {
+				r := &o.Progress.Resources[i]
+				if r.Identity.Kind == "StatefulSet" && r.Action == "recreate" && (r.Status == "running" || r.Status == "retrying") {
+					r.ReasonCode = "statefulset_recreation_incomplete"
+				}
+			}
+		}
 		o.Progress.Stop(o.Message)
 		for i := range o.Progress.Resources {
 			if o.Progress.Resources[i].Status == "skipped" || o.Progress.Resources[i].Status == "failed" {

@@ -41,6 +41,7 @@ import {
 import { hiddenChangedPaths } from "@/lib/plan-review"
 
 type ManifestDiffProps = {
+  comparison?: boolean
   before: unknown
   after: unknown
   excluded?: boolean
@@ -161,6 +162,7 @@ export function ManifestDiff(props: ManifestDiffProps) {
 function ManifestDiffView({
   before,
   after,
+  comparison = false,
   excluded = false,
   changedPaths,
   takeover = false,
@@ -169,6 +171,7 @@ function ManifestDiffView({
   const [mode, setMode] = useState("split")
   const [fontSize, setFontSize] = useState("14")
   const [wrap, setWrap] = useState(false)
+  const [changesOnly, setChangesOnly] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [position, setPosition] = useState(-1)
   const scrollTo = useRef<((index: number) => void) | null>(null)
@@ -245,9 +248,10 @@ function ManifestDiffView({
   const display = useMemo(() => {
     const result: { index: number; hidden: number }[] = []
     for (let i = 0; i < rows.length; i++) {
+      if (changesOnly && !search && !rows[i].changed) continue
       const shown = search
         ? searchContext.has(i)
-        : expanded || visible.size === 0 || visible.has(i)
+        : changesOnly || expanded || visible.size === 0 || visible.has(i)
       if (shown) result.push({ index: i, hidden: 0 })
       else {
         let end = i + 1
@@ -261,7 +265,7 @@ function ManifestDiffView({
       }
     }
     return result
-  }, [rows, search, searchContext, expanded, visible])
+  }, [rows, search, searchContext, expanded, visible, changesOnly])
   useEffect(() => {
     if (position >= 0) {
       const i = display.findIndex((item) => item.index === hunks[position])
@@ -275,6 +279,7 @@ function ManifestDiffView({
           ? 0
           : hunks.length - 1
         : (position + direction + hunks.length) % hunks.length
+    setChangesOnly(false)
     setExpanded(true)
     setQuery("")
     setPosition(next)
@@ -354,12 +359,13 @@ function ManifestDiffView({
           checked={wrap}
           onCheckedChange={setWrap}
         />
+        <SwitchField id={`${optionsId}-changes`} label="Changed lines only" description="Hide all unchanged context." checked={changesOnly} onCheckedChange={value => { setChangesOnly(value); if (value) setExpanded(false) }} />
         <SwitchField
           id={`${optionsId}-expand`}
           label="Show all lines"
           description="Include unchanged context lines."
           checked={expanded}
-          onCheckedChange={setExpanded}
+          onCheckedChange={value => { setExpanded(value); if (value) setChangesOnly(false) }}
         />
       </Dialog.Body></Dialog.Content>
     </Dialog>
@@ -473,13 +479,13 @@ function ManifestDiffView({
         >
           {!(singleSide && beforeMissing) && (
             <span>
-              Live before
+              {comparison ? "Scheduled" : "Live before"}
               {file && file.before === undefined ? " · file absent" : ""}
             </span>
           )}
           {!(singleSide && !beforeMissing) && (
             <span>
-              {excluded ? "Git reference · excluded" : "Desired after"}
+              {comparison ? "Preview" : excluded ? "Git reference · excluded" : "Desired after"}
               {file && file.after === undefined ? " · file absent" : ""}
             </span>
           )}
@@ -508,7 +514,8 @@ function ManifestDiffView({
                   variant="ghost"
                   className="w-full rounded-none border-y font-sans text-xs text-muted-foreground"
                   onClick={() => {
-                    setExpanded(true)
+                    setChangesOnly(false)
+    setExpanded(true)
                     setQuery("")
                   }}
                 >

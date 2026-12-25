@@ -354,3 +354,107 @@ func TestRecreationWaitFailsWhenClaimDisappears(t *testing.T) {
 		t.Fatalf("unsafe missing-claim handling: %v", err)
 	}
 }
+
+func TestInspectRecreationReadsOnlyReviewedResources(t *testing.T) {
+	live, _, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{Dependencies: []core.RecreationDependency{
+		{Kind: "PersistentVolumeClaim", Name: "data-db-0", UID: "claim"},
+		{Kind: "Pod", Name: "db-0", UID: "pod"},
+	}}
+	for _, tc := range []struct {
+		objects []runtime.Object
+		want    string
+	}{
+		{nil, "Controller absent"},
+		{[]runtime.Object{live}, "Original controller present"},
+	} {
+		client := recreationClient(append(tc.objects, dependent("Pod", "db-0", "pod"))...)
+		report, err := inspectRecreation(context.Background(), client, change)
+		if err != nil || len(report) != 3 || !strings.Contains(report[0], tc.want) || !strings.Contains(report[1], "missing") || !strings.Contains(report[2], "orphaned") {
+			t.Fatalf("%v %v", report, err)
+		}
+		for _, action := range client.Actions() {
+			if action.GetVerb() != "get" {
+				t.Fatal(action)
+			}
+		}
+	}
+}
+
+func TestInvalidUpdateRemainsReviewableButCannotApply(t *testing.T) {
+	live, desired, change := recreationFixture(t)
+	change.RecreationRequired = false
+	client := recreationClient(live)
+	client.PrependReactor("patch", "statefulsets", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonInvalid, Message: "private value"}}
+	})
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Group: "apps", Version: "v1"}})
+	mapper.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "StatefulSet"}, meta.RESTScopeNamespace)
+	clients := &kube.Clients{Dynamic: client, Mapper: mapper}
+	input := planInput{Mapper: clients, NamespaceClients: map[string]*kube.Clients{"team": clients}}
+	plan := core.Plan{ApplicationID: "app", Changes: []core.Change{change, {Kind: core.Create}}}
+	body, _ := desired.MarshalJSON()
+	if err := (&Service{}).reconcileUpdatePlan(context.Background(), input, &plan, []core.Resource{{Identity: change.Identity, Manifest: body}}, []core.Resource{{Identity: change.Identity, Manifest: change.Before}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Changes) != 2 || plan.Changes[0].RecreationRequired || plan.Changes[0].ValidationBlocked == "" || strings.Contains(plan.Changes[0].ValidationBlocked, "private value") {
+		t.Fatal(plan.Changes)
+	}
+	if core.AuthorizeApplyMany(plan, nil, time.Now()) == nil {
+		t.Fatal("invalid update authorized")
+	}
+}
+
+func TestRecreationAlwaysRechecksLiveDependencies(t *testing.T) {
+	_, _, change := recreationFixture(t)
+	record := store.PlanRecord{RecheckBasis: "unchanged", Plan: core.Plan{Selection: core.PlanSelection{Recreations: []core.RecreationSelection{{Identity: change.Identity, PropagationPolicy: "Orphan"}}}}}
+	_, _, err := (&Service{}).fastRecheck(context.Background(), store.Application{}, record)
+	var full errFullRecheck
+	if !errors.As(err, &full) || !strings.Contains(full.reason, "dependency") {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryDistinguishesReplacedAndTerminatingClaims(t *testing.T) {
+	live, _, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{Dependencies: []core.RecreationDependency{{Kind: "PersistentVolumeClaim", Name: "a", UID: "old"}, {Kind: "PersistentVolumeClaim", Name: "b", UID: "old"}}}
+	a, b := dependent("PersistentVolumeClaim", "a", "new"), dependent("PersistentVolumeClaim", "b", "old")
+	now := metav1.Now()
+	b.SetDeletionTimestamp(&now)
+	report, err := inspectRecreation(context.Background(), recreationClient(live, a, b), change)
+	if err != nil || len(report) != 3 || !strings.Contains(report[1], "replaced") || !strings.Contains(report[2], "terminating") {
+		t.Fatalf("%v %v", report, err)
+	}
+}
+
+func TestPreviewSnapshotDuringStatefulSetReplacement(t *testing.T) {
+	live, desired, change := recreationFixture(t)
+	change.Recreation = &core.StatefulSetRecreation{PropagationPolicy: "Foreground"}
+	client := recreationClient(live)
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Group: "apps", Version: "v1"}})
+	mapper.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "StatefulSet"}, meta.RESTScopeNamespace)
+	clients := &kube.Clients{Dynamic: client, Mapper: mapper}
+	input := planInput{ReadOnlyPreview: true, Application: store.Application{ID: "app", ClusterID: "cluster"}, Cluster: store.Cluster{ID: "cluster"}, Mapper: clients, NamespaceClients: map[string]*kube.Clients{"team": clients}, Live: newLiveObjects()}
+	checked := false
+	ctx := context.WithValue(context.Background(), resourceStageKey{}, func(stage string, _ bool) error {
+		if stage != "recreating_statefulset" {
+			return nil
+		}
+		checked = true
+		// A nil store catches any attempted persistent inventory cleanup.
+		tracked := []store.ManagedResource{{Identity: change.Identity, UID: change.LiveUID, Manifest: change.Before}}
+		want := []core.Resource{{Identity: change.Identity, Manifest: change.After}}
+		got, _, err := (&Service{}).snapshotManagedResources(context.Background(), input, want, tracked)
+		if err != nil {
+			return err
+		}
+		if _, absent, _ := input.Live.lookup(change.Identity.Key()); !absent || len(got) != 0 {
+			t.Fatal("preview did not observe the temporary gap")
+		}
+		return nil
+	})
+	rc := client.Resource(stsGVR).Namespace("team")
+	if _, err := replaceStatefulSet(ctx, client, rc, live, desired, change, "app", nil); err != nil || !checked {
+		t.Fatalf("checked=%v err=%v", checked, err)
+	}
+}

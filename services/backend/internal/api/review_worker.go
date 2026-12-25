@@ -225,7 +225,7 @@ func (s *Server) processReview(ctx context.Context, review store.PullRequestRevi
 	if err := s.Store.SetReviewScopeNote(ctx, review, review.ScopeNote); err != nil {
 		return err
 	}
-	if review.Phase == "planned" && review.ProcessedSHA == review.HeadSHA && (review.ExpiresAt == nil || review.ExpiresAt.After(time.Now())) {
+	if review.Phase == "planned" && cachedReviewValid(review) && review.ProcessedSHA == review.HeadSHA && (review.ExpiresAt == nil || review.ExpiresAt.After(time.Now())) {
 		if review.ReportedPhase != review.Phase {
 			return s.reportReview(ctx, connection, review, string(token))
 		}
@@ -275,12 +275,7 @@ func (s *Server) processReview(ctx context.Context, review store.PullRequestRevi
 		} else {
 			view := toPlanView(store.PlanRecord{ID: review.ID, Plan: plan, Status: "review-only", CreatedAt: time.Now().UTC()})
 			result.Plan, _ = json.Marshal(view)
-			result.Phase = "planned"
-			// In block mode violations must fail the PR check, not just the later apply.
-			if blockErr := plan.PolicyEvaluation.Authorize(); blockErr != nil {
-				result.Phase = "blocked"
-				result.Error = "pre-sync checks failed: " + strconv.Itoa(len(plan.PolicyEvaluation.Results)) + " finding(s) block deployment. See the plan for details."
-			}
+			setReviewPlanPhase(&result, plan)
 		}
 	}
 	if err := s.applyPRCommentApprovals(ctx, connection, &result, string(token)); err != nil {
@@ -295,6 +290,21 @@ func (s *Server) processReview(ctx context.Context, review store.PullRequestRevi
 	}
 	_ = s.Store.Audit(ctx, reviewActorID, "pull_request.reviewed", "application", app.ID, map[string]any{"reviewId": review.ID, "number": review.Number, "revision": review.HeadSHA, "phase": result.Phase})
 	return s.reportReview(ctx, connection, result, string(token))
+}
+
+// Re-evaluate historical successes written before resource-level validation.
+func cachedReviewValid(review store.PullRequestReview) bool {
+	var view planView
+	return json.Unmarshal(review.Plan, &view) == nil && view.Plan.Revision == review.HeadSHA && view.Plan.ValidateChanges() == nil
+}
+
+func setReviewPlanPhase(result *store.PullRequestReview, plan core.Plan) {
+	result.Phase = "planned"
+	result.Error = ""
+	if err := plan.ValidateChanges(); err != nil {
+		result.Phase = "blocked"
+		result.Error = "Pre-sync validation failed. Review the blocked changes and policy findings in JustCD."
+	}
 }
 
 func (s *Server) buildPreviewReview(ctx context.Context, production store.Application, connection store.SourceControlConnection, result *store.PullRequestReview) {
@@ -354,6 +364,10 @@ func (s *Server) buildPreviewReview(ctx context.Context, production store.Applic
 		return
 	}
 	result.Plan, _ = json.Marshal(toPlanView(plan))
+	setReviewPlanPhase(result, plan.Plan)
+	if result.Phase == "blocked" {
+		return
+	}
 	if plan.Plan.RequiresApproval || result.Fork || planContainsDeletion(plan.Plan) {
 		result.Phase = "approval_required"
 		return

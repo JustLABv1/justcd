@@ -279,6 +279,11 @@ func (s *Service) reconcileUpdateChange(ctx context.Context, input planInput, pl
 		}
 		return true, nil
 	}
+	if apierrors.IsInvalid(err) {
+		// Keep the diff reviewable without inferring permission to replace anything.
+		change.ValidationBlocked = "Kubernetes rejected this update. Fix the manifest or exclude this resource. " + kubernetesFailureDetail(err)
+		return true, nil
+	}
 	if err != nil {
 		return false, &resourceAccessError{identity: change.Identity, action: "patch (dry-run)", err: err}
 	}

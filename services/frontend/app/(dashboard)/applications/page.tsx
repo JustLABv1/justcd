@@ -27,7 +27,9 @@ export default function ApplicationsPage() {
 
 function ApplicationsContent() {
   const { workspaces, applications, loading, error, refresh, updateApplication } = useWorkspace()
-  const { workspaceId } = useWorkspaceSelection()
+  const { workspaceId, workspace } = useWorkspaceSelection()
+  const canCreate = Boolean(workspace && workspace.role !== "viewer")
+  const createHref = `/applications/new?workspaceId=${encodeURIComponent(workspaceId)}`
   const syncHistory = useSyncHistory("workspaces", workspaceId)
   const activity = useMemo(() => Object.fromEntries((syncHistory.result.history?.applications ?? []).map((item) => [item.applicationId, item])), [syncHistory.result.history])
   const clusterStatuses = useClusterStatuses(workspaces.filter((workspace) => workspace.id === workspaceId).map((workspace) => workspace.id))
@@ -44,7 +46,7 @@ function ApplicationsContent() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {viewMenu}
-            <TapMenu variant="stack">
+            {canCreate && <TapMenu variant="stack">
               <TapMenu.Trigger appearance="button">
                 <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-slot="tap-menu-glyph" aria-hidden="true" />
                 New
@@ -60,7 +62,7 @@ function ApplicationsContent() {
                   Deployment group
                 </TapMenu.Item>
               </TapMenu.Content>
-            </TapMenu>
+            </TapMenu>}
           </div>
         }
       />
@@ -75,6 +77,8 @@ function ApplicationsContent() {
         <ApplicationCollection
           key={`${workspaceId}:${initialFilter}`}
           renderHeader={renderHeader}
+          canCreate={canCreate}
+          createHref={createHref}
           activity={activity}
           initialFilter={initialFilter}
           applications={applications}

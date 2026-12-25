@@ -2770,17 +2770,27 @@ func (s *Store) ListRollbackTargets(ctx context.Context, applicationID string) (
 }
 
 func (s *Store) SavePlan(ctx context.Context, record PlanRecord) error {
-	_, _, err := s.savePlan(ctx, record, false)
+	_, _, err := s.savePlan(ctx, record, false, "")
 	return err
 }
 
 // SavePlanOrReuse serializes planners and preserves an identical current plan
 // and its approvals when a request is retried or another replica plans it.
 func (s *Store) SavePlanOrReuse(ctx context.Context, record PlanRecord) (PlanRecord, bool, error) {
-	return s.savePlan(ctx, record, true)
+	return s.savePlan(ctx, record, true, "")
 }
 
-func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (PlanRecord, bool, error) {
+// ReplaceScheduledPlan saves a new review and retires only the named unclaimed
+// sync in the same transaction. Approval IDs never cross the queue boundary.
+func (s *Store) ReplaceScheduledPlan(ctx context.Context, record PlanRecord, operationID string) error {
+	if operationID == "" || record.Plan.Decommission || record.Plan.Rollback != nil {
+		return ErrPlanNotCurrent
+	}
+	_, _, err := s.savePlan(ctx, record, true, operationID)
+	return err
+}
+
+func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool, replaceID string) (PlanRecord, bool, error) {
 	policyEvaluation, err := json.Marshal(record.Plan.PolicyEvaluation)
 	if err != nil {
 		return PlanRecord{}, false, err
@@ -2892,6 +2902,23 @@ func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (Pl
 			return PlanRecord{}, false, errors.New("project policy changed during planning; create a new plan")
 		}
 	}
+	if replaceID != "" {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT o.id FROM operations o JOIN plans p ON p.id=o.plan_id JOIN operation_leases l ON l.operation_id=o.id
+ WHERE o.id=$1 AND o.application_id=$2 AND o.status='queued' AND o.schedule_deferred AND COALESCE(o.schedule_override_reason,'')='' AND o.operation_type='sync' AND NOT p.decommission AND p.status='current' AND p.digest<>$3 FOR UPDATE OF o`, replaceID, applicationID, record.Plan.Digest).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return PlanRecord{}, false, ErrPlanNotCurrent
+			}
+			return PlanRecord{}, false, err
+		}
+		cancelled, err := cancelQueuedOperationTx(ctx, tx, id, record.CreatedBy, "Replaced by fresh review "+record.ID, applicationID)
+		if err != nil {
+			return PlanRecord{}, false, err
+		}
+		if !cancelled {
+			return PlanRecord{}, false, ErrPlanNotCurrent
+		}
+	}
 	var operationActive bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operation_leases WHERE application_id=$1)`, record.Plan.ApplicationID).Scan(&operationActive); err != nil {
 		return PlanRecord{}, false, err
@@ -2899,7 +2926,7 @@ func (s *Store) savePlan(ctx context.Context, record PlanRecord, reuse bool) (Pl
 	if operationActive {
 		return PlanRecord{}, false, errors.New("application is currently syncing; plan refresh is temporarily unavailable")
 	}
-	if reuse {
+	if reuse && replaceID == "" {
 		var existingID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM plans WHERE application_id=$1 AND digest=$2 AND status='current' AND expires_at>NOW() ORDER BY created_at DESC LIMIT 1`, record.Plan.ApplicationID, record.Plan.Digest).Scan(&existingID)
 		if err == nil {

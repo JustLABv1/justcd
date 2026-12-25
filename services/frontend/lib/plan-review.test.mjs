@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  planDisplayStatus,
   planReviewStatus,
   makeEntry,
   matchesEntry,
@@ -158,4 +159,14 @@ test("server-detected StatefulSet recreation is visible even outside advisory pa
   const selected = { ...candidate, recreation: { propagationPolicy: "Background" } }
   assert.ok(makeEntry(selected, false).risks.includes("deletion"))
   assert.ok(!makeEntry(selected, true).risks.includes("deletion"))
+})
+
+test("previews become stale after work ends and validation leaves selection editable", () => {
+  const record = { status: "preview", expiresAt: "2030-01-01", plan: { changes: [{ validationBlocked: "invalid" }] } }
+  assert.equal(planDisplayStatus(record, 0, true), "preview")
+  assert.equal(planDisplayStatus(record, 0, false), "stale")
+  record.status = "current"
+  assert.equal(planDisplayStatus(record, 0), "validation failed")
+  assert.equal(planReviewStatus(record, 0), "current")
+  assert.equal(planDisplayStatus(record, Date.parse(record.expiresAt)), "expired")
 })

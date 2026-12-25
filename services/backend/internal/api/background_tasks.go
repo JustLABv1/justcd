@@ -26,7 +26,11 @@ func (s *Server) createPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, role) {
 		return
 	}
-	s.enqueueBackgroundTask(w, r, app.ID, "plan", "", json.RawMessage(`{}`))
+	target := ""
+	if r.URL.Query().Get("preview") == "true" {
+		target = "preview"
+	}
+	s.enqueueBackgroundTask(w, r, app.ID, "plan", target, json.RawMessage(`{}`))
 }
 
 func (s *Server) approvePlan(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +153,9 @@ func (s *Server) executeBackgroundTask(ctx context.Context, task store.Backgroun
 	r, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader(task.Input))
 	if task.Kind == "plan" {
 		r.SetPathValue("applicationID", task.ApplicationID)
+		if task.Target == "preview" {
+			r.URL.RawQuery = "preview=true"
+		}
 		s.createPlanNow(recorder, r)
 	} else if task.Kind == "adopt" {
 		r.SetPathValue("applicationID", task.ApplicationID)

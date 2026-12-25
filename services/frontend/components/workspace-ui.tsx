@@ -99,11 +99,11 @@ export function LoadError({
 }
 
 /** Page-level errors get an Alert; inside an existing surface use the unframed variant. */
-export function ErrorNotice({ error, inline = false }: { error: unknown; inline?: boolean }) {
+export function ErrorNotice({ error, inline = false, onRetry }: { error: unknown; inline?: boolean; onRetry?: () => void }) {
   return <Alert tone="destructive" variant={inline ? "inline" : "plain"} className="mb-5">
     <Alert.Icon /><Alert.Title>{errorMessage(error)}</Alert.Title>
     <Alert.Description><ErrorGuidance error={error} /></Alert.Description>
-    <Alert.Actions><ErrorDetailsButton error={error} /></Alert.Actions>
+    <Alert.Actions>{onRetry && <Button size="sm" variant="outline" onClick={onRetry}>Refresh data</Button>}<ErrorDetailsButton error={error} /></Alert.Actions>
   </Alert>
 }
 

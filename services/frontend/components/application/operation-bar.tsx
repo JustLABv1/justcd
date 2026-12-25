@@ -2,7 +2,7 @@
 
 import { useProgressDismissals } from "@/hooks/use-progress-dismissals"
 import { useEffect, useState, type ReactNode } from "react"
-import { apiPost, errorMessage } from "@/lib/api"
+import { api, apiPost, errorMessage } from "@/lib/api"
 import { ActionMenu } from "@/components/action-menu"
 import {
   operationPhaseLabel,
@@ -36,6 +36,34 @@ export type RollbackRequest = {
   kind: "successful_sync" | "pre_operation" | "git_revision"
   id?: string
   revision?: string
+}
+
+function RecreationRecovery({ operationId }: { operationId: string }) {
+  const [loading, setLoading] = useState(false)
+  const [report, setReport] = useState<{ lines: string[]; checkedAt: Date } | null>(null)
+  const [error, setError] = useState("")
+  async function inspect() {
+    setLoading(true)
+    setReport(null)
+    setError("")
+    try {
+      const lines = await api<string[]>(`/api/v1/operations/${encodeURIComponent(operationId)}/recovery`)
+      setReport({ lines, checkedAt: new Date() })
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setLoading(false)
+    }
+  }
+  return <div className="space-y-2 py-2 text-sm">
+    <p>Deletion may have started. Inspect the controller and reviewed dependents before creating a fresh plan or restoring the pre-sync checkpoint. A checkpoint cannot restore volume data.</p>
+    <Button size="sm" variant="outline" loading={loading} disabled={loading} onClick={() => void inspect()}>Inspect StatefulSet recovery</Button>
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    <div role="status">{report && <>
+      <p className="text-muted-foreground">Inspection completed <time dateTime={report.checkedAt.toISOString()}>{report.checkedAt.toLocaleString()}</time></p>
+      <ul className="max-h-60 space-y-1 overflow-auto break-words">{report.lines.map(line => <li key={line}>{line}</li>)}</ul>
+    </>}</div>
+  </div>
 }
 
 /** Live sync stages and outcome, with recovery actions for failures. */
@@ -123,6 +151,9 @@ export function OperationBar({
   const completed = operation.progress?.completed?.length ?? 0
   const total = operation.progress?.total ?? 0
   const failedResource = operation.progress?.resources?.find((resource) => resource.status === "failed")
+  const recovery = failed && (operation.errorCode === "kubernetes.statefulset_recreation_incomplete" ||
+    operation.progress?.resources?.some(resource => resource.reasonCode === "statefulset_recreation_incomplete"))
+    ? <RecreationRecovery key={operation.id} operationId={operation.id} /> : null
   const failureDetail = failedResource?.failureDetail
   const details = {
     name: "SyncOperationError",
@@ -230,9 +261,10 @@ export function OperationBar({
             {failedResource ? `${resourceLabel(failedResource.identity)} could not be applied.` : ""}
             {!failureDetail && <>{failedResource ? " " : ""}{failedResource?.message || operation.message}</>}
           </p>
+          {recovery}
           {failureDetail && <pre className="my-2 rounded-lg border border-destructive/30 border-l-4 border-l-destructive bg-destructive/10 px-3 py-2 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-destructive select-text">{failureDetail}</pre>}
           <p className="text-sm text-muted-foreground">
-            {total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
+            {recovery ? "The controller may be missing or only partially restored." : total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
             {operation.nextRetryAt ? ` A fresh plan retry is scheduled for ${new Date(operation.nextRetryAt).toLocaleString()}.` : ""}
             {" "}Elapsed {elapsed(operation.startedAt, operation.finishedAt)} · Attempt {operation.attemptCount || 1}.
           </p>
@@ -307,9 +339,10 @@ export function OperationBar({
         {failed && (
           <div className="space-y-3">
             <h4 className="text-sm font-semibold">What happened</h4>
+            {recovery}
             <ErrorOutput message={failureDetail || failedResource?.message || operation.message} />
             <p className="text-sm text-muted-foreground">
-              {total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
+              {recovery ? "The controller may be missing or only partially restored." : total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
             </p>
             {total > 0 && (
               <div role="img" aria-label={`${completed} of ${total} resources applied`} className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -357,10 +390,11 @@ export function OperationBar({
             <p className="text-sm font-semibold break-words text-destructive">
               {failedResource ? `${resourceLabel(failedResource.identity)} could not be applied` : operation.message}
             </p>
+            {recovery}
             {failureDetail && <ErrorOutput message={failureDetail} />}
             {!failureDetail && failedResource && <p className="text-sm break-words text-muted-foreground">{failedResource.message || operation.message}</p>}
             <p className="text-sm text-muted-foreground">
-              {total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
+              {recovery ? "The controller may be missing or only partially restored." : total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
               {operation.nextRetryAt ? ` A fresh plan retry is scheduled for ${new Date(operation.nextRetryAt).toLocaleString()}.` : ""}
             </p>
             {total > 0 && <div className="pt-1" role="img" aria-label={`${completed} of ${total} resources applied`}><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-success" style={{ width: `${Math.round((completed / total) * 100)}%` }} /></div></div>}
@@ -446,10 +480,11 @@ export function OperationBar({
           <p className="text-sm font-medium break-words">
             {failedResource ? `${resourceLabel(failedResource.identity)} could not be applied` : operation.message}
           </p>
-          {failureDetail && <ErrorOutput message={failureDetail} />}
+          {recovery}
+            {failureDetail && <ErrorOutput message={failureDetail} />}
           {!failureDetail && failedResource && <p className="text-sm break-words text-muted-foreground">{failedResource.message || operation.message}</p>}
           <p className="text-xs text-muted-foreground">
-            {total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
+            {recovery ? "The controller may be missing or only partially restored." : total > 0 ? `${completed} of ${total} resources were applied and kept. Nothing was rolled back automatically.` : "No resources were applied."}
             {operation.nextRetryAt ? ` A fresh plan retry is scheduled for ${new Date(operation.nextRetryAt).toLocaleString()}.` : ""}
           </p>
         </div>

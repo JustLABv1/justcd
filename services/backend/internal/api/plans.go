@@ -17,18 +17,25 @@ import (
 )
 
 type planView struct {
-	ID        string                `json:"id"`
-	Plan      core.Plan             `json:"plan"`
-	Trigger   *store.GitPushTrigger `json:"trigger,omitempty"`
-	Resources []core.Identity       `json:"resources"`
-	CreatedBy string                `json:"createdBy"`
-	CreatedAt time.Time             `json:"createdAt"`
-	ExpiresAt time.Time             `json:"expiresAt"`
-	Status    string                `json:"status"`
+	PartialExclusions []core.Identity       `json:"partialExclusions,omitempty"`
+	ID                string                `json:"id"`
+	Plan              core.Plan             `json:"plan"`
+	Trigger           *store.GitPushTrigger `json:"trigger,omitempty"`
+	Resources         []core.Identity       `json:"resources"`
+	CreatedBy         string                `json:"createdBy"`
+	CreatedAt         time.Time             `json:"createdAt"`
+	ExpiresAt         time.Time             `json:"expiresAt"`
+	Status            string                `json:"status"`
 }
 
 func toPlanView(record store.PlanRecord) planView {
 	plan := record.Plan
+	var partial []core.Identity
+	if record.Status == "current" {
+		partial = core.PartialExclusions(plan)
+	}
+	plan.Changes = append([]core.Change{}, plan.Changes...)
+	plan.Ignored = append([]core.Change{}, plan.Ignored...)
 	resources := make([]core.Identity, 0, len(record.Desired))
 	for _, resource := range record.Desired {
 		resources = append(resources, resource.Identity)
@@ -41,7 +48,7 @@ func toPlanView(record store.PlanRecord) planView {
 		plan.Ignored[index].Before = redactManifest(plan.Ignored[index].Before)
 		plan.Ignored[index].After = redactManifest(plan.Ignored[index].After)
 	}
-	return planView{ID: record.ID, Plan: plan, Trigger: record.Trigger, Resources: resources, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, Status: record.Status}
+	return planView{PartialExclusions: partial, ID: record.ID, Plan: plan, Trigger: record.Trigger, Resources: resources, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, Status: record.Status}
 }
 
 func redactManifest(raw json.RawMessage) json.RawMessage {
@@ -145,10 +152,24 @@ func (s *Server) createPlanNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var record store.PlanRecord
+	preview := r.URL.Query().Get("preview") == "true"
+	if preview && (app.Decommissioning || app.ConfigurationMissing) {
+		writeError(w, http.StatusConflict, "application configuration changed; review its deletion status before planning")
+		return
+	}
 	if app.Decommissioning || app.ConfigurationMissing {
 		record, err = s.Syncer.BuildDecommissionPlan(r.Context(), app, currentUser(r).ID)
 	} else {
-		record, err = s.Syncer.BuildPlan(r.Context(), app.ID, currentUser(r).ID)
+		active, checkErr := s.Store.ApplicationHasActiveOperation(r.Context(), app.ID)
+		if checkErr != nil {
+			writeStoreError(w, "could not check active operations")
+			return
+		}
+		if active || preview {
+			record, err = s.Syncer.PreviewPlan(r.Context(), app)
+		} else {
+			record, err = s.Syncer.BuildPlan(r.Context(), app.ID, currentUser(r).ID)
+		}
 	}
 	if err != nil {
 		var conflicts *syncer.OwnershipConflicts
@@ -248,11 +269,9 @@ func (s *Server) approvePlanNow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "plan has changed; review it again before approving")
 		return
 	}
-	for _, change := range record.Plan.Changes {
-		if change.RecreationRequired && (change.Recreation == nil || change.RecreationBlocked != "") {
-			writeError(w, http.StatusConflict, "select a safe StatefulSet recreation policy or exclude the update before approving")
-			return
-		}
+	if err := record.Plan.ValidateChanges(); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
 	}
 	required := core.RequiredApprovalCount(record.Plan)
 	if required == 0 {
@@ -604,12 +623,19 @@ func (s *Server) createPlanSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	freshSource, _, err := s.Syncer.CalculatePlanWithSelection(r.Context(), app, record.Plan.Selection)
-	if err != nil {
+	// If the previous replacement cannot be validated, start a clean review.
+	// Never carry its approvals or a destructive selection into the new plan.
+	resetRecreation := err != nil && len(record.Plan.Selection.Recreations) > 0
+	if err != nil && !resetRecreation {
 		writePlanFailure(w, http.StatusUnprocessableEntity, "could not safely recheck the plan", app.ID, err)
 		return
 	}
-	if record.Status != "current" || !time.Now().Before(record.ExpiresAt) || freshSource.Digest != record.Plan.Digest {
-		refreshed, buildErr := s.Syncer.BuildPlanWithSelection(r.Context(), app, currentUser(r).ID, record.Plan.Selection)
+	if resetRecreation || record.Status != "current" || !time.Now().Before(record.ExpiresAt) || freshSource.Digest != record.Plan.Digest {
+		selection := record.Plan.Selection
+		if resetRecreation {
+			selection = core.PlanSelection{}
+		}
+		refreshed, buildErr := s.Syncer.BuildPlanWithSelection(r.Context(), app, currentUser(r).ID, selection)
 		if buildErr != nil {
 			writeError(w, http.StatusConflict, "plan is stale; refresh it before changing the selection")
 			return
@@ -917,3 +943,114 @@ func (s *Server) listApplicationOperations(w http.ResponseWriter, r *http.Reques
 }
 
 var _ = errors.Is
+
+func (s *Server) inspectRecreation(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	op, err := s.Store.OperationByID(ctx, r.PathValue("operationID"))
+	if err != nil || op.PlanID == nil || op.Status != "failed" {
+		writeError(w, http.StatusNotFound, "failed operation not found")
+		return
+	}
+	app, err := s.Store.ApplicationByID(ctx, op.ApplicationID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, "viewer") {
+		return
+	}
+	record, err := s.Store.PlanByID(ctx, *op.PlanID)
+	if err != nil || record.Plan.ApplicationID != app.ID {
+		writeError(w, http.StatusNotFound, "reviewed plan not found")
+		return
+	}
+	for _, resource := range op.Progress.Resources {
+		if resource.ReasonCode != "statefulset_recreation_incomplete" {
+			continue
+		}
+		for _, change := range record.Plan.Changes {
+			if change.Identity.Key() != resource.Identity.Key() || change.Recreation == nil {
+				continue
+			}
+			report, err := s.Syncer.InspectRecreation(ctx, app, change)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, "Could not verify the controller and its dependents. Check cluster access before attempting recovery.")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, report)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "no interrupted StatefulSet recreation found")
+}
+
+func (s *Server) replaceScheduledPlan(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	op, err := s.Store.OperationByID(ctx, r.PathValue("operationID"))
+	if err != nil {
+		writeError(w, 404, "operation not found")
+		return
+	}
+	app, err := s.Store.ApplicationByID(ctx, op.ApplicationID)
+	if err != nil {
+		writeError(w, 404, "application not found")
+		return
+	}
+	if !s.requireWorkspaceRole(w, r, app.WorkspaceID, "deployer") {
+		return
+	}
+	var input struct {
+		PreviewDigest string `json:"previewDigest"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil || input.PreviewDigest == "" {
+		writeError(w, 400, "a preview digest is required")
+		return
+	}
+	if app.ConfigurationMissing || app.Decommissioning || op.Status != "queued" || !op.ScheduleDeferred || op.Type != "sync" {
+		writeError(w, 409, "scheduled sync is no longer replaceable")
+		return
+	}
+	record, err := s.Syncer.PreviewPlan(ctx, app)
+	if err != nil {
+		writePlanFailure(w, 422, "could not refresh the preview", app.ID, err)
+		return
+	}
+	if record.Plan.Digest != input.PreviewDigest {
+		writeError(w, 409, "Git or the cluster changed. Preview the changes again.")
+		return
+	}
+	record.CreatedBy = currentUser(r).ID
+	record.Status = "current"
+	record.ExpiresAt = record.CreatedAt.Add(15 * time.Minute)
+	if err := s.Store.ReplaceScheduledPlan(ctx, record, op.ID); err != nil {
+		if errors.Is(err, store.ErrPlanNotCurrent) {
+			writeError(w, 409, "The queued sync changed or matches this preview. Refresh before replacing it.")
+			return
+		}
+		writeStoreError(w, "could not replace scheduled sync")
+		return
+	}
+	writeJSON(w, 201, toPlanView(record))
+}
+
+func (s *Server) preflightPlan(w http.ResponseWriter, r *http.Request) {
+	record, app, ok := s.authorizedPlan(w, r, "deployer")
+	if !ok {
+		return
+	}
+	if record.Status != "current" || record.Plan.Decommission || record.Plan.Rollback != nil || time.Now().After(record.ExpiresAt) {
+		writeError(w, 409, "Check for changes to get a current sync plan.")
+		return
+	}
+	findings, err := s.Syncer.Preflight(r.Context(), app, record)
+	if errors.Is(err, store.ErrPlanNotCurrent) {
+		writeError(w, 409, "The reviewed inputs changed. Check for changes again.")
+		return
+	}
+	if err != nil {
+		writePlanFailure(w, 422, "could not complete preflight checks", app.ID, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"checkedAt": time.Now().UTC(), "findings": findings})
+}
